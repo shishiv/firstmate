@@ -57,11 +57,13 @@ SH
 }
 
 # A crew-state whose verdict line is FM_TEST_CREW_STATE (default: the dead,
-# runless reading the real script gives a terminal that only holds a shell).
+# runless reading the real script gives a terminal that only holds a shell),
+# after FM_TEST_CREW_STATE_DELAY seconds.
 make_crew_state() {  # <dir>
   local bin="$1/crew-state"
   cat > "$bin" <<'SH'
 #!/usr/bin/env bash
+sleep "${FM_TEST_CREW_STATE_DELAY:-0}"
 printf '%s\n' "${FM_TEST_CREW_STATE:-state: unknown · source: none · backend target gone: t (agent gone, pane shell remains)}"
 SH
   chmod +x "$bin"
@@ -179,7 +181,7 @@ test_the_pipeline_verdict_outranks_a_stale_status_log() {
   : > "$w/control.log"; rm -f "$w"/home/state/.worker-boot-relaunch-*
   sweep "$w" FM_TEST_CREW_STATE='state: parked · source: run-step · awaiting_approval' >/dev/null
   [ -z "$(calls "$w")" ] || fail "a parked gate must not be relaunched even when the log says working: $(calls "$w")"
-  pass "boot sweep: crew-state's run verdict decides, and the log only answers when crew-state has no source"
+  pass "boot sweep: crew-state's run verdict decides, and the log only answers when crew-state has no verdict"
 }
 
 test_only_a_dead_terminal_counts() {
@@ -236,6 +238,54 @@ test_an_attempt_from_an_earlier_boot_does_not_count() {
   pass "boot sweep: only an attempt made since this boot started counts as tried"
 }
 
+# The kernel's identity of this boot, for fixture rows; empty where the
+# platform gives none.
+this_boot_id() {
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    cat /proc/sys/kernel/random/boot_id
+  elif [ "$(uname -s)" = Darwin ]; then
+    sysctl -n kern.bootsessionuuid 2>/dev/null
+  fi
+}
+
+test_this_boot_is_the_kernel_boot_not_the_wall_clock() {
+  local w boot
+  boot=$(this_boot_id)
+  if [ -z "$boot" ]; then
+    printf 'skip: this platform gives no kernel boot id\n'
+    return 0
+  fi
+  w=$(new_world boot-identity)
+  add_worker "$w" w1 ship 'working [at=1]: coding'
+  # This boot's attempt, stamped before a forward clock step moved the
+  # kernel's boot time past it.
+  printf '1000\tattempt\t%s\tx\n' "$boot" > "$w/home/state/.worker-boot-relaunch-w1"
+  sweep "$w" >/dev/null
+  [ -z "$(calls "$w")" ] || fail "this boot's attempt counts whatever the clock now says: $(calls "$w")"
+  # An earlier boot's attempt, stamped after this boot's start by a clock that
+  # ran ahead before the restart.
+  printf '%s\tattempt\tan-earlier-boot\tx\n' "$(( $(date +%s) + 86400 ))" > "$w/home/state/.worker-boot-relaunch-w1"
+  sweep "$w" >/dev/null
+  [ "$(calls "$w")" = "w1 relaunch --note" ] || fail "an earlier boot's attempt never counts for this boot: $(calls "$w")"
+  pass "boot sweep: this boot is the kernel's boot id, so a clock step neither repeats nor skips a relaunch"
+}
+
+test_two_concurrent_sweeps_relaunch_a_worker_once() {
+  local w out1 out2
+  w=$(new_world concurrent)
+  add_worker "$w" w1 ship 'working [at=1]: coding'
+  # The slow current-state read holds both sweeps between their probe of the
+  # ledger and their attempt row, the window two session starts can share.
+  sweep "$w" FM_TEST_CREW_STATE_DELAY=2 > "$w/out1" &
+  sweep "$w" FM_TEST_CREW_STATE_DELAY=2 > "$w/out2" &
+  wait
+  out1=$(cat "$w/out1"); out2=$(cat "$w/out2")
+  [ "$(calls "$w")" = "w1 relaunch --note" ] || fail "two sweeps sharing a boot relaunch the worker once: $(calls "$w")"
+  assert_contains "$out1$out2" "BOOTSTRAP_INFO: worker w1 relaunched after the restart" "the winning sweep reports the relaunch"
+  assert_not_contains "$out1$out2" "WORKER_BOOT" "the sweep that lost the claim stays quiet"
+  pass "boot sweep: two concurrent sweeps relaunch a worker once, and the second stays quiet"
+}
+
 test_the_sweep_is_skipped_in_detect_only_mode() {
   local w
   w=$(new_world detect-only)
@@ -253,5 +303,7 @@ test_only_a_dead_terminal_counts
 test_other_task_shapes_are_left_alone
 test_a_failed_relaunch_is_reported_and_not_retried_this_boot
 test_an_attempt_from_an_earlier_boot_does_not_count
+test_this_boot_is_the_kernel_boot_not_the_wall_clock
+test_two_concurrent_sweeps_relaunch_a_worker_once
 test_the_sweep_is_skipped_in_detect_only_mode
 echo "# all fm-worker-boot tests passed"

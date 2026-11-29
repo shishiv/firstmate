@@ -18,16 +18,27 @@
 #     states `ambiguous`, `unreadable`, `missing`, and `unverified` never count;
 #   - its current state is work or a declared machine wait: a working verdict
 #     from bin/fm-crew-state.sh (a running pipeline step or a busy pane), a
-#     paused verdict, or, when the dead terminal leaves crew-state with no
-#     source, a status log whose current line is `working:` or `paused:`.
+#     paused verdict, or, when crew-state has no verdict (`unknown`, as it is
+#     for a dead terminal with no attributable pipeline run), a status log
+#     whose current line is `working:` or `paused:`.
 #     Done, blocked, failed, a parked gate, a ready PR, and a decision held for
 #     the captain all stay as they are;
-#   - this boot has not already tried it. The durable record is
-#     `$STATE/.worker-boot-relaunch-<id>`, one tab-separated `<epoch> <row>` line
-#     per `attempt`, then `relaunched` or `failed`, the same ledger shape as
-#     `.secondmate-relaunch-<id>`. An attempt at or after the boot epoch means
-#     tried; where the kernel gives no boot epoch the window is
-#     FM_WORKER_BOOT_WINDOW_SECS (default 21600).
+#   - this boot has not already tried it, and this sweep's claim on the boot
+#     comes first. The durable record is `$STATE/.worker-boot-relaunch-<id>`,
+#     one tab-separated `<epoch> <row> <boot> <claim>` line per `attempt`, then
+#     `relaunched` or `failed`. <boot> is the kernel's id of the boot
+#     (/proc/sys/kernel/random/boot_id, macOS kern.bootsessionuuid), which no
+#     clock step changes, so a row is from this boot exactly when its <boot>
+#     matches. A row without one, or any row on a platform without one, falls
+#     back to its epoch: at or after the kernel's boot epoch, else inside
+#     FM_WORKER_BOOT_WINDOW_SECS (default 21600); a wall-clock step can move
+#     that boundary, which is why the boot id leads.
+#     Two sweeps can share a boot (a session start and a standalone
+#     bootstrap), so the probe's read is only a filter: each sweep appends its
+#     own attempt row with a unique <claim>, and only the sweep whose row is
+#     the boot's first attempt row in file order relaunches. Appends are
+#     single short O_APPEND writes on a local file, so every reader sees one
+#     order and exactly one sweep wins; the others stay quiet.
 # The relaunch itself is `bin/fm-control.sh <id> relaunch --note`, the control
 # plane's transactional path, so its checkpoint, journal, and rollback apply.
 # bin/fm-teardown.sh removes the ledger with the worker's other records.
@@ -50,10 +61,24 @@ fm_worker_boot_ledger_path() {  # <id>
   printf '%s/.worker-boot-relaunch-%s\n' "$STATE" "$1"
 }
 
-fm_worker_boot_ledger_add() {  # <id> <attempt|relaunched|failed>
-  local ledger
+fm_worker_boot_ledger_add() {  # <id> <attempt|relaunched|failed> [<claim>]
+  local ledger boot
   ledger=$(fm_worker_boot_ledger_path "$1") || return 1
-  printf '%s\t%s\n' "$(date +%s)" "$2" >> "$ledger" 2>/dev/null
+  boot=$(fm_worker_boot_id) || boot=
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$boot" "${3-}" >> "$ledger" 2>/dev/null
+}
+
+# The kernel's id of the current boot: one random UUID per boot that no clock
+# step changes. Fails where the platform gives none.
+fm_worker_boot_id() {
+  local id=
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    IFS= read -r id < /proc/sys/kernel/random/boot_id || id=
+  elif [ "$(uname -s)" = Darwin ]; then
+    id=$(sysctl -n kern.bootsessionuuid 2>/dev/null)
+  fi
+  case "$id" in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+  printf '%s\n' "$id"
 }
 
 # Wall-clock epoch of the current boot from the kernel; nonzero when unknown.
@@ -68,18 +93,50 @@ fm_worker_boot_epoch() {
   printf '%s\n' "$boot"
 }
 
-# 0 when the ledger holds an attempt row from this boot.
-fm_worker_boot_tried_this_boot() {  # <id>
-  local ledger since window
-  ledger=$(fm_worker_boot_ledger_path "$1") || return 0
-  [ -e "$ledger" ] || [ -L "$ledger" ] || return 1
-  [ -f "$ledger" ] && [ ! -L "$ledger" ] || return 0
+# fm_worker_boot_attempts <ledger>
+#
+# Prints the <claim> of each attempt row from this boot, one line per row in
+# file order (empty for a row without one): the one reading of "this boot"
+# every ledger reader shares, by the header's rule. Fails when the ledger
+# cannot be read.
+fm_worker_boot_attempts() {
+  local boot since window
+  boot=$(fm_worker_boot_id) || boot=
   if ! since=$(fm_worker_boot_epoch); then
     window=${FM_WORKER_BOOT_WINDOW_SECS:-21600}
     case "$window" in ''|*[!0-9]*) window=21600 ;; esac
     since=$(( $(date +%s) - window ))
   fi
-  awk -F '\t' -v since="$since" '$1 ~ /^[0-9]+$/ && $1 >= since && $2 == "attempt" { found = 1 } END { exit found ? 0 : 1 }' "$ledger"
+  awk -F '\t' -v boot="$boot" -v since="$since" '
+    function this_boot() {
+      if (boot != "" && $3 != "") return $3 == boot
+      return $1 ~ /^[0-9]+$/ && $1 >= since
+    }
+    $2 == "attempt" && this_boot() { print $4 }' "$1"
+}
+
+# 0 when the ledger holds an attempt row from this boot.
+fm_worker_boot_tried_this_boot() {  # <id>
+  local ledger
+  ledger=$(fm_worker_boot_ledger_path "$1") || return 0
+  [ -e "$ledger" ] || [ -L "$ledger" ] || return 1
+  [ -f "$ledger" ] && [ ! -L "$ledger" ] || return 0
+  fm_worker_boot_attempts "$ledger" | grep -q ''
+}
+
+# fm_worker_boot_claim <id>
+#
+# Appends this sweep's attempt row, then returns 0 when it is this boot's first
+# attempt row, 2 when another sweep's row came first (do nothing), and 1 when
+# the row could not be written or read back (nothing is relaunched without its
+# ledger row).
+fm_worker_boot_claim() {
+  local id=$1 ledger claim first
+  ledger=$(fm_worker_boot_ledger_path "$id") || return 1
+  claim="${BASHPID:-$$}.$RANDOM$RANDOM"
+  fm_worker_boot_ledger_add "$id" attempt "$claim" || return 1
+  first=$(fm_worker_boot_attempts "$ledger") || return 1
+  [ "${first%%$'\n'*}" = "$claim" ] || return 2
 }
 
 # The worker's current state, as one word: working, paused, or other.
@@ -168,13 +225,11 @@ fm_worker_boot_probe() {
 
 # fm_worker_boot_relaunch <id>
 #
-# Acts on a `relaunch` verdict: ledger an attempt, run the control plane's
-# relaunch, ledger the outcome. Prints the control plane's output; returns its
-# status, or 1 when the attempt could not be recorded (nothing is relaunched
-# without its ledger row). The caller owns reporting.
+# Acts on a claim fm_worker_boot_claim won: run the control plane's relaunch,
+# ledger the outcome. Prints the control plane's output and returns its status.
+# The caller owns reporting.
 fm_worker_boot_relaunch() {
   local id=$1 rc=0
-  fm_worker_boot_ledger_add "$id" attempt || return 1
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     "${FM_CONTROL_BIN:-$FM_WORKER_BOOT_LIB_DIR/fm-control.sh}" "$id" relaunch --note "$FM_WORKER_BOOT_NOTE" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ]; then

@@ -897,9 +897,15 @@ worker_boot_relaunch_sweep() {
 }
 
 worker_boot_relaunch_one() {  # <meta> <id>
-  local meta=$1 id=$2 out
+  local meta=$1 id=$2 out rc=0
   fm_worker_boot_probe "$meta" "$id"
   [ "$FM_WB_VERDICT" = relaunch ] || return 0
+  fm_worker_boot_claim "$id" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) return 0 ;;
+    *) echo "WORKER_BOOT: worker $id: relaunch failed: its attempt could not be recorded in its ledger"; return 0 ;;
+  esac
   if out=$(fm_worker_boot_relaunch "$id"); then
     echo "BOOTSTRAP_INFO: worker $id relaunched after the restart (its terminal held only a shell)"
   else
