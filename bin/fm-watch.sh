@@ -127,6 +127,15 @@
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
 #                          open_decision_reminder_tick owns its bounded repeats
+#   check: wake unhandled: row=<seq> kind=<kind> age=<seconds>s
+#                          the oldest row in this home's durable wake queue has
+#                          waited FM_WAKE_UNHANDLED_SECS (default 900) without
+#                          the handled-wake acknowledgement consuming it, so the
+#                          session that was rung has not finished with it;
+#                          wake_unhandled_tick queues one such wake per row,
+#                          not again while that wake is itself unacknowledged
+#                          and at most once per FM_WAKE_UNHANDLED_SECS, and
+#                          stays silent while the away record exists
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
 #                          and has not been surfaced yet; reported once per
@@ -450,6 +459,12 @@ BUSY_STREAM_SNAPSHOT=
 # secondmate_wake_stall_tick, never a substitute for it.
 SECONDMATE_WAKE_STALL_SECS=${FM_SECONDMATE_WAKE_STALL_SECS:-}
 case "$SECONDMATE_WAKE_STALL_SECS" in ''|*[!0-9]*|0) SECONDMATE_WAKE_STALL_SECS=180 ;; esac
+# This home's own queue: a row still queued after this many seconds was never
+# acknowledged as handled, so wake_unhandled_tick rings the session once more.
+# The 900-second default is a judgment, not a measurement: it notices a stuck
+# wake within a quarter hour and leaves a long handling turn room to finish.
+WAKE_UNHANDLED_SECS=${FM_WAKE_UNHANDLED_SECS:-}
+case "$WAKE_UNHANDLED_SECS" in ''|*[!0-9]*|0) WAKE_UNHANDLED_SECS=900 ;; esac
 # Secondmate ENDPOINT liveness (distinct from the wake-loop stall observation
 # above): on this cadence the watcher probes each registered mate's recorded
 # endpoint through fm-secondmate-liveness-lib.sh and relaunches only on the
@@ -2983,6 +2998,43 @@ EOF
   fi
 }
 
+# Alarm for a wake the durable queue still holds long after it was appended.
+# A handled wake is acknowledged and its row consumed (fm-wake-drain.sh
+# --ack-through), so a row older than WAKE_UNHANDLED_SECS means the session
+# that was rung has not finished handling it. The queue stays the one record:
+# fm_wake_oldest_overdue_row names the oldest such row, and one check row keyed
+# wake-unhandled:<seq> is queued for it and not repeated while that alarm row is
+# itself unacknowledged. STATE/.wake-unhandled-alarmed holds the epoch of the
+# last alarm and bounds the alarm to once per WAKE_UNHANDLED_SECS even when an
+# acknowledgement consumed the alarm row but left the older row queued. Silent
+# while the away record exists: the away daemon owns delivery then. Sets
+# WAKE_UNHANDLED_REMINDER to the wake reason it queued, else empty.
+wake_unhandled_tick() {  # [now-epoch], for deterministic clock callers
+  local now=${1:-} marker="$STATE/.wake-unhandled-alarmed" last row epoch seq kind key reason
+  WAKE_UNHANDLED_REMINDER=
+  [ -s "$FM_WAKE_QUEUE" ] || return 0
+  away_record_present && return 0
+  [ -n "$now" ] || fm_epoch_seconds_to now
+  last=$(cat "$marker" 2>/dev/null || true)
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  if [ "$last" -le "$now" ] && [ "$((now - last))" -lt "$WAKE_UNHANDLED_SECS" ]; then
+    return 0
+  fi
+  row=$(fm_wake_oldest_overdue_row "$WAKE_UNHANDLED_SECS" "$now") || return 1
+  [ -n "$row" ] || return 0
+  read -r epoch seq kind <<EOF
+$row
+EOF
+  key="wake-unhandled:$seq"
+  if fm_wake_queued_keys check | grep -Fx -- "$key" >/dev/null 2>&1; then
+    return 0
+  fi
+  reason="check: wake unhandled: row=$seq kind=$kind age=$((now - epoch))s"
+  fm_wake_append check "$key" "$reason" || return 1
+  printf '%s' "$now" > "$marker" || return 1
+  WAKE_UNHANDLED_REMINDER=$reason
+}
+
 # The identity a re-surface throttle is bound to: the task's whole status-log
 # signature. Any new status event - a replacement wait, a fresh delivery, a
 # blocker - changes it and so starts its own window instead of inheriting the
@@ -4154,6 +4206,14 @@ while :; do
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.
   resurface_after_downtime
+
+  # Rows still unacknowledged long after they were appended, once the recovery
+  # paths above have had first refusal: ring the session again.
+  wake_unhandled_tick || {
+    echo 'watcher: unhandled-wake check failed' >&2
+    exit 1
+  }
+  [ -z "$WAKE_UNHANDLED_REMINDER" ] || wake "$WAKE_UNHANDLED_REMINDER"
 
   # The existing poll loop also owns the bounded inactive-outcome cadence.
   # This is mechanical and silent unless a durable terminal-outcome obligation
