@@ -2695,6 +2695,24 @@ fm_wake_queued_carries_locked() {
      END { exit !found }' "$FM_WAKE_QUEUE" 2>/dev/null
 }
 
+# fm_wake_oldest_overdue_row <min-age-secs> <now-epoch>
+# Print "<epoch> <seq> <kind>" for the oldest queued row that has waited
+# <min-age-secs> or more, and nothing when no row has. The drain deletes a row
+# only after the handled-wake acknowledgement, so a row this old was appended
+# and never acknowledged, whether or not it was ever presented. Rows are
+# appended in sequence order and every rewrite preserves that order, so the
+# first match is the oldest. A row keyed wake-unhandled:* is the watcher's own
+# alarm about another row and never counts, so an alarm cannot report itself.
+# Read under the append lock like fm_wake_queued_keys.
+fm_wake_oldest_overdue_row() {
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
+  awk -F '\t' -v min="$1" -v now="$2" '
+    NF >= 5 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && index($4, "wake-unhandled:") != 1 \
+      && now - $1 >= min { print $1, $2, $3; exit }
+  ' "$FM_WAKE_QUEUE" 2>/dev/null || true
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
 fm_wake_secondmate_progress_marker_write() { # <task> <observed-at> <oldest-row-key>
   local task=$1 observed_at=$2 oldest_row_key=$3 marker tmp
   case "$task" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
