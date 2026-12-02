@@ -67,7 +67,8 @@
 #            registered until its owner concludes it with `handled`.
 # reconcile  Idempotent liveness entry the watcher calls on its ordinary cycle:
 #            republish every durably captured result with no handled
-#            acknowledgement yet - regardless of any earlier publication - and
+#            acknowledgement yet and no row for it still queued - regardless of
+#            any earlier, already-consumed publication - and
 #            start a runner for any registered source that has no live owner and
 #            no open task-owned round. A task-owned source whose task this home
 #            holds no record of (state/<id>.meta is gone: the task was cleaned
@@ -829,11 +830,25 @@ cmd_register_extension() {
   printf 'retire: bin/fm-procevent.sh retire %s --if-owner %s\n' "$id" "$registration_token"
 }
 
+# Guard for publish_result's append, evaluated under the wake-queue lock: a
+# result whose row is still queued is already announced. Appending it again
+# would only duplicate the row, and every append reopens an announced downtime
+# episode, so each watcher cycle's reconcile would wake the next handling
+# successor with `check: rearm-resurface` until the result was handled.
+procevent_result_unqueued() {  # <queue-key>
+  local queued
+  while IFS= read -r queued; do
+    [ "$queued" != "$1" ] || return 1
+  done < <(fm_wake_queued_keys_locked check)
+  return 0
+}
+
 # Publish every durably captured result with no handled acknowledgement yet.
 # Capture already happened, so this only turns durable state into durable
-# events - and it republishes on every call regardless of any earlier
-# publication, so a result stays eligible for re-announcement across restarts
-# and drains until `fm_procevent_mark_handled` records it.
+# events - and it republishes on every call whose result has no row still
+# queued, regardless of any earlier publication the drain already consumed, so
+# a result stays eligible for re-announcement across restarts and drains until
+# `fm_procevent_mark_handled` records it.
 publish_result() {  # <result-file>
   local result=$1 id seq adapter line status=1 owner_task='' message='' record=''
   local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record
@@ -916,7 +931,8 @@ EOF
       esac
     fi
     unset FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD
-    if fm_wake_append check "procevent:$id:$seq" "check: $line"; then
+    if fm_wake_append_guarded procevent_result_unqueued check "procevent:$id:$seq" "check: $line" \
+      "procevent:$id:$seq"; then
       status=0
     fi
   fi
