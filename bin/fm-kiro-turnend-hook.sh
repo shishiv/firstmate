@@ -588,12 +588,19 @@ fi
 # decides that; its exit 2 is a no-op on Kiro's Stop, so its stderr becomes the
 # one {"decision":"block"} continuation Kiro honors, which fires no further Stop
 # and so bounds itself to one per turn. Only the V3 `Stop` event is verified.
+# That one-shot is the whole reach: a continuation that ends without a live
+# watcher, or a turn cancelled with Esc, fires no Stop and stays unguarded.
+# Outside away mode the reason ends with the digest's own fallback selector,
+# because a session whose digest said the doorbell was published would
+# otherwise try to repair a doorbell that cannot run.
 # A blocked turn forks no backstop arm: the continuation's own checkpoint starts
 # the watcher, and an arm forked here would make that checkpoint refuse.
 KIRO_STOP_BLOCK=
 if [ "$EVENT" = Stop ] && command -v jq >/dev/null 2>&1; then
   KIRO_STOP_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-turnend-guard.sh" 2>&1 >/dev/null)
   if [ "$?" -eq 2 ] && [ -n "$KIRO_STOP_REASON" ]; then
+    [ -e "$STATE/.afk" ] \
+      || KIRO_STOP_REASON="$KIRO_STOP_REASON"$'\n''KIRO_PRIMARY_ENDPOINT: structural wake doorbell unavailable now; use the foreground checkpoint fallback.'
     KIRO_STOP_BLOCK=$(jq -cn --arg r "$KIRO_STOP_REASON" '{decision:"block",reason:$r}' 2>/dev/null) || KIRO_STOP_BLOCK=
   fi
 fi

@@ -525,6 +525,7 @@ test_fallback_stop_blocks_a_blind_turn_once() {
   assert_equals "$(printf '%s\n' "$reply" | wc -l | tr -d ' ')" 1 "the blind Stop did not print exactly one reply line: $reply"
   assert_equals "$(printf '%s' "$reply" | jq -r '.decision')" block "the blind Stop reply is not a block: $reply"
   assert_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'TURN WOULD END BLIND' "the block reason is not the guard's banner: $reply"
+  assert_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'doorbell unavailable now; use the foreground checkpoint fallback' "the block reason does not select the checkpoint fallback: $reply"
   sleep 1
   assert_absent "$dir/arm.log" "the blocked Stop also forked an arm that would make the checkpoint refuse"
 
@@ -544,6 +545,7 @@ test_fallback_stop_blocks_a_blind_turn_once() {
   reply=$(stop_reply "$out")
   assert_equals "$(printf '%s' "$reply" | jq -r '.decision')" block "the away-mode blind Stop reply is not a block: $reply"
   assert_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'load /afk' "the away-mode block does not name the away repair: $reply"
+  assert_not_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'checkpoint fallback' "the away-mode block points at the checkpoint fallback: $reply"
   sleep 1
   assert_absent "$dir/arm.log" "an away-mode Stop armed a watcher"
   rm -f "$dir/home/state/.afk"
