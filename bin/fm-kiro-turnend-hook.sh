@@ -103,13 +103,18 @@
 # run because no endpoint loads (ensure exit 3), the block falls back to forking
 # one bin/fm-watch-arm.sh cycle into its own session, which only keeps the
 # durable queue fed: the arm waits out a whole watcher cycle while Kiro holds
-# the turn end until every Stop hook exits.
+# the turn end until every Stop hook exits. On that same fallback the shared
+# bin/fm-turnend-guard.sh judges whether the turn would end blind first; its
+# exit-2 banner is printed as a {"decision":"block","reason":...} reply, the one
+# Stop continuation Kiro honors (verified live on kiro-cli 3.8.1), and replaces
+# the arm, because the continuation's own checkpoint starts the watcher.
 #
 # Usage: fm-kiro-turnend-hook.sh [--kiro-home <dir>]   (hook payload on stdin)
 #
 # Every path exits 0 and stays quiet unless a primary context hook deliberately
-# writes context, except the primary PreToolUse seatbelt, whose exit 2 blocks
-# one tool call. A lifecycle writer refusal must never break Kiro's own turn.
+# writes context or the fallback Stop prints its block reply, except the primary
+# PreToolUse seatbelt, whose exit 2 blocks one tool call. A lifecycle writer
+# refusal must never break Kiro's own turn.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -577,12 +582,27 @@ if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
   # arm below; a cooling-down or failed owner already rang its own notice.
   [ "$?" -eq 3 ] || exit 0
 fi
-[ -e "$STATE/.afk" ] && exit 0
-fm_supervision_needed "$STATE" "$GRACE" || exit 0
-fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" && exit 0
 
-if command -v setsid >/dev/null 2>&1; then
+# With no doorbell owner the model supervises itself through foreground
+# checkpoints, so a turn that ends without one ends blind. The shared guard
+# decides that; its exit 2 is a no-op on Kiro's Stop, so its stderr becomes the
+# one {"decision":"block"} continuation Kiro honors, which fires no further Stop
+# and so bounds itself to one per turn. Only the V3 `Stop` event is verified.
+# A blocked turn forks no backstop arm: the continuation's own checkpoint starts
+# the watcher, and an arm forked here would make that checkpoint refuse.
+KIRO_STOP_BLOCK=
+if [ "$EVENT" = Stop ] && command -v jq >/dev/null 2>&1; then
+  KIRO_STOP_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-turnend-guard.sh" 2>&1 >/dev/null)
+  if [ "$?" -eq 2 ] && [ -n "$KIRO_STOP_REASON" ]; then
+    KIRO_STOP_BLOCK=$(jq -cn --arg r "$KIRO_STOP_REASON" '{decision:"block",reason:$r}' 2>/dev/null) || KIRO_STOP_BLOCK=
+  fi
+fi
+
+if [ -z "$KIRO_STOP_BLOCK" ] && [ ! -e "$STATE/.afk" ] && fm_supervision_needed "$STATE" "$GRACE" \
+  && ! fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" \
+  && command -v setsid >/dev/null 2>&1; then
   setsid --fork "$SCRIPT_DIR/fm-watch-arm.sh" </dev/null >/dev/null 2>&1 || true
 fi
 
+[ -z "$KIRO_STOP_BLOCK" ] || printf '%s\n' "$KIRO_STOP_BLOCK"
 exit 0

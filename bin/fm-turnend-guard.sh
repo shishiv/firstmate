@@ -18,7 +18,9 @@
 # this guard back with --cursor from bin/fm-turnend-guard-cursor.sh and renders
 # exit 2 as one bounded follow-up, because exit 2 is a silent no-op on Cursor's
 # stop step; without that flag a Cursor-shaped payload is the Claude-settings
-# duplicate Cursor also loads, and this guard stands down.
+# duplicate Cursor also loads, and this guard stands down. kiro-cli's Stop hook
+# (bin/fm-kiro-turnend-hook.sh) calls this guard only when no doorbell owner can
+# run and renders exit 2 as one {"decision":"block"} reply.
 # See docs/turnend-guard.md for the per-harness mechanics, validation evidence,
 # and fail-open tradeoffs.
 #

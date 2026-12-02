@@ -499,3 +499,59 @@ test_stop_falls_back_only_when_no_owner_can_run() {
   pass "Kiro primary Stop: no fallback arm when the doorbell owner is cooling down (4) or failed (1)"
 }
 test_stop_falls_back_only_when_no_owner_can_run
+
+# The fallback Stop runs the real shared guard and the real supervision library:
+# a task in flight with no watcher is a blind turn end, which Kiro can continue
+# only through a {"decision":"block"} reply on stdout.
+test_fallback_stop_blocks_a_blind_turn_once() {
+  local dir="$TMP_ROOT/stop-guard" out reply i
+  make_ensure_case "$dir"
+  cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/root/bin/fm-supervision-lib.sh"
+  printf '3\n' > "$dir/doorbell.rc"
+  arm_count() { grep -c '^arm$' "$dir/arm.log" 2>/dev/null || true; }
+  stop_reply() { printf '%s\n' "$1" | grep -v '^kiro='; }
+
+  # Nothing needs supervision: the turn ends quietly and nothing is armed.
+  out=$(run_ensure_hook "$dir" Stop self) || fail "idle fallback Stop failed: $out"
+  assert_equals "$(stop_reply "$out")" '' "an unsupervised home's Stop printed a reply"
+  sleep 1
+  assert_absent "$dir/arm.log" "an unsupervised home's Stop armed a watcher"
+
+  # A task in flight and no watcher: one block reply naming the repair, and no
+  # backstop arm, so the checkpoint the continuation runs can start the watcher.
+  printf 'window=demo\n' > "$dir/home/state/demo.meta"
+  out=$(run_ensure_hook "$dir" Stop self) || fail "blind fallback Stop failed: $out"
+  reply=$(stop_reply "$out")
+  assert_equals "$(printf '%s\n' "$reply" | wc -l | tr -d ' ')" 1 "the blind Stop did not print exactly one reply line: $reply"
+  assert_equals "$(printf '%s' "$reply" | jq -r '.decision')" block "the blind Stop reply is not a block: $reply"
+  assert_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'TURN WOULD END BLIND' "the block reason is not the guard's banner: $reply"
+  sleep 1
+  assert_absent "$dir/arm.log" "the blocked Stop also forked an arm that would make the checkpoint refuse"
+
+  # SessionEnd shares the stop path but has no verified continuation, so it
+  # keeps the plain backstop arm.
+  out=$(run_ensure_hook "$dir" SessionEnd self) || fail "SessionEnd fallback failed: $out"
+  assert_equals "$(stop_reply "$out")" '' "SessionEnd printed a block reply"
+  i=0
+  while [ "$(arm_count)" = 0 ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  assert_equals "$(arm_count)" 1 "SessionEnd did not fork its backstop arm"
+
+  # Away mode with no live daemon: the guard still blocks, with the away repair,
+  # and the daemon's own watcher is never shadowed by an arm.
+  rm -f "$dir/arm.log"
+  : > "$dir/home/state/.afk"
+  out=$(run_ensure_hook "$dir" Stop self) || fail "away fallback Stop failed: $out"
+  reply=$(stop_reply "$out")
+  assert_equals "$(printf '%s' "$reply" | jq -r '.decision')" block "the away-mode blind Stop reply is not a block: $reply"
+  assert_contains "$(printf '%s' "$reply" | jq -r '.reason')" 'load /afk' "the away-mode block does not name the away repair: $reply"
+  sleep 1
+  assert_absent "$dir/arm.log" "an away-mode Stop armed a watcher"
+  rm -f "$dir/home/state/.afk"
+
+  # A running doorbell owner owns continuity: the guard is not consulted.
+  printf '0\n' > "$dir/doorbell.rc"
+  out=$(run_ensure_hook "$dir" Stop self) || fail "doorbell Stop failed: $out"
+  assert_equals "$(stop_reply "$out")" '' "a Stop with a running doorbell owner printed a reply"
+  pass "Kiro primary Stop: with no doorbell owner, a blind turn end gets one block reply from the shared guard"
+}
+test_fallback_stop_blocks_a_blind_turn_once
