@@ -538,6 +538,7 @@ It checks that a newly appended keyed decision is classified without rereading e
 - One owner runs per home, including under concurrent `ensure` calls.
 - An actionable close starts the handling successor and confirms the handoff before exactly one ring.
 - A busy pane defers the ring, and a wake the session handled meanwhile drops it.
+- A ring refused while main is idle is recorded, named by `ensure`, announced once per episode, paused by main's own turn, and closed by the delivered ring.
 - An unacknowledged recovery episode rings with an empty queue.
 - A row queued without a close of its own rings once, and a close whose rows a ring already covered does not ring again.
 - The owner stands down, stops its arm, and releases its lock when the fleet lock moves or away mode starts.

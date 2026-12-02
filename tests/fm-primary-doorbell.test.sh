@@ -323,6 +323,42 @@ test_busy_pane_defers_and_handled_wake_drops() {
   pass "doorbell owner: a busy pane defers the ring and a wake handled meanwhile drops it"
 }
 
+# A ring the composer keeps refusing while main is idle is an outage the person
+# must hear about: ensure names it, one notification fires per episode, main's
+# own turn pauses the clock, and the delivered ring closes the record.
+test_refused_ring_is_recorded_and_announced() {
+  local out
+  new_case refused
+  cat > "$FAKEBIN/notify-send" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FM_DOORBELL_TEST_DIR/notify.log"
+SH
+  chmod +x "$FAKEBIN/notify-send"
+  start_kiro
+  FM_PRIMARY_DOORBELL_REFUSED_NOTIFY=1 start_owner
+  screen pending
+  append_row
+  close_arm 1 'signal: t1'
+  wait_for "the refusal is recorded" 5 test -f "$S/.primary-doorbell-refused"
+  out=$(doorbell ensure)
+  assert_contains "$out" "ring refused for" "ensure hid a refused ring: $out"
+  assert_contains "$out" "(composer-pending)" "ensure did not name the refusal's cause: $out"
+  wait_for "one notification fires" 5 test -s "$D/notify.log"
+  sleep 1.5
+  assert_equals "$(wc -l < "$D/notify.log" | tr -d ' ')" 1 "the episode notified more than once"
+  doorbell ensure --turn start >/dev/null
+  wait_for "main's turn closes the episode" 5 sh -c "! test -e '$S/.primary-doorbell-refused'"
+  doorbell ensure --turn end >/dev/null
+  wait_for "the episode reopens after main's turn" 5 test -f "$S/.primary-doorbell-refused"
+  screen idle
+  wait_for "the deferred ring lands" 5 rings_at_least 1
+  wait_for "the delivered ring removes the record" 5 sh -c "! test -e '$S/.primary-doorbell-refused'"
+  assert_equals "$(doorbell ensure)" "doorbell-owner: running pid=$(owner_pid)" "ensure still reports a closed episode"
+  rm -f "$FAKEBIN/notify-send"
+  end_case
+  pass "doorbell owner: a refused ring is recorded, named by ensure, announced once, and closed by delivery"
+}
+
 test_recovery_episode_rings_with_empty_queue() {
   new_case recovery
   start_kiro
@@ -653,6 +689,7 @@ test_term_resistant_arm_is_killed_on_stand_down
 test_refused_handoff_with_dead_watcher_is_a_failed_start
 test_close_starts_successor_before_ring
 test_busy_pane_defers_and_handled_wake_drops
+test_refused_ring_is_recorded_and_announced
 test_recovery_episode_rings_with_empty_queue
 test_owner_stands_down_when_lock_moves
 test_away_mode_stands_down

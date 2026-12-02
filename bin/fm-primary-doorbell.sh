@@ -27,6 +27,15 @@
 #      recovery episode - and dropped as soon as it has none (the primary
 #      handled it inside its own turn). Every ring reloads the endpoint
 #      record, so a republished pane is followed.
+# A ring the pane keeps refusing while main is idle is a delivery outage, not
+# a wait: the first such refusal opens state/.primary-doorbell-refused (epoch,
+# cause, a short capture of the pane), `ensure` names it instead of a bare
+# "running", and once it has lasted FM_PRIMARY_DOORBELL_REFUSED_NOTIFY seconds
+# the owner raises one desktop notification (notify-send, when present) per
+# episode, because the person may have left text in the composer that no ring
+# may type over. Refusals between main's own `ensure --turn start` and
+# `--turn end` do not count, and a turn end restarts the clock. A delivered or
+# dropped ring removes the record.
 # A cycle that fails to start never withholds a pending ring, and is retried
 # with bounded exponential backoff; when the first failure has been followed by
 # FM_PRIMARY_DOORBELL_RETRY_LIMIT failed retries, the owner records
@@ -43,9 +52,14 @@
 # daemon starts from a published downtime rather than a second live owner.
 #
 # Usage:
-#   fm-primary-doorbell.sh ensure   idempotently start the owner; prints one line:
+#   fm-primary-doorbell.sh ensure [--turn start|end]
+#                                   idempotently start the owner; prints one line
+#                                   (--turn records main's turn boundary first;
+#                                   the Kiro hooks pass it):
 #     doorbell-owner: started pid=<N>        exit 0
 #     doorbell-owner: running pid=<N>        exit 0
+#     doorbell-owner: running pid=<N> - ring refused for <S>s since <HH:MM> (<cause>)
+#                                            exit 0 (an open ring-refusal episode)
 #     doorbell-owner: not needed             exit 0 (no supervision need)
 #     doorbell-owner: away mode              exit 0 (state/.afk exists)
 #     doorbell-owner: unavailable - <why>    exit 3 (no loadable endpoint)
@@ -76,6 +90,9 @@
 #
 # Records (state/): .primary-doorbell.lock (singleton, pid + pid-identity),
 # .primary-doorbell-failed (continuity-failure episode: epoch and reason),
+# .primary-doorbell-refused (ring-refusal episode: epoch, cause, notified,
+# owner pid and identity, then the pane's last 8 rows as the owner read them),
+# .primary-turn (main's last turn boundary from `ensure --turn`),
 # .primary-doorbell-note (supervision-host lines for the next doorbell turn;
 # the hook that attaches it prints only its newest 8 KB).
 #
@@ -83,7 +100,8 @@
 # fraction such as 0.2 is accepted),
 # FM_PRIMARY_DOORBELL_READY_TIMEOUT (seconds to wait for an arm's status line,
 # default 20), FM_PRIMARY_DOORBELL_RETRY_LIMIT (default 5),
-# FM_PRIMARY_DOORBELL_FAILURE_COOLDOWN (default 300), FM_GUARD_GRACE (300).
+# FM_PRIMARY_DOORBELL_FAILURE_COOLDOWN (default 300),
+# FM_PRIMARY_DOORBELL_REFUSED_NOTIFY (default 300), FM_GUARD_GRACE (300).
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -98,6 +116,8 @@ NOTE="$STATE/.primary-doorbell-note"
 HOST_LINE_RE='^supervision-host:'
 OWNER_LOCK="$STATE/.primary-doorbell.lock"
 FAILURE_RECORD="$STATE/.primary-doorbell-failed"
+REFUSED_RECORD="$STATE/.primary-doorbell-refused"
+TURN_RECORD="$STATE/.primary-turn"
 WAKE_RE='^(signal:|stale:|check:|heartbeat($|:))'
 
 positive_int() {  # <value> <default>
@@ -110,6 +130,7 @@ esac
 READY_TIMEOUT=$(positive_int "${FM_PRIMARY_DOORBELL_READY_TIMEOUT:-}" 20)
 RETRY_LIMIT=$(positive_int "${FM_PRIMARY_DOORBELL_RETRY_LIMIT:-}" 5)
 FAILURE_COOLDOWN=$(positive_int "${FM_PRIMARY_DOORBELL_FAILURE_COOLDOWN:-}" 300)
+REFUSED_NOTIFY=$(positive_int "${FM_PRIMARY_DOORBELL_REFUSED_NOTIFY:-}" 300)
 
 [ -d "$STATE" ] || { echo "doorbell-owner: FAILED - state directory $STATE is absent"; exit 1; }
 
@@ -155,6 +176,29 @@ reclaim_reused_owner_lock() {
   fm_lock_release "$OWNER_LOCK.steal"
 }
 
+# The live owner's open ring-refusal episode as "for <N>s since <HH:MM>
+# (<cause>)", or fail. A record stamped by another or a dead owner is stale.
+refusal_summary() {  # <live-owner-pid>
+  local since cause pid identity rest
+  [ -f "$REFUSED_RECORD" ] || return 1
+  IFS=$'\t' read -r since cause _ pid identity rest < "$REFUSED_RECORD" 2>/dev/null || return 1
+  case "$since" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pid" = "$1" ] && [ "$identity" = "$(fm_pid_identity "$1" 2>/dev/null || true)" ] || return 1
+  printf 'for %ss since %s (%s)' "$(( $(date +%s) - since ))" \
+    "$(date -d "@$since" +%H:%M 2>/dev/null || printf '%s' "$since")" "${cause:-unknown}"
+}
+
+# The Kiro hooks report turn boundaries through `ensure --turn start|end`, so
+# the owner can tell a ring refused because main is mid-turn from one refused
+# while main sits idle.
+record_turn() {  # <start|end>
+  local tmp
+  tmp=$(mktemp "$TURN_RECORD.XXXXXX") || return 0
+  if ! { printf '%s\t%s\n' "$1" "$(date +%s)" > "$tmp" && mv -f "$tmp" "$TURN_RECORD"; }; then
+    rm -f "$tmp"
+  fi
+}
+
 failure_cooling_down() {
   local at now
   [ -f "$FAILURE_RECORD" ] || return 1
@@ -166,14 +210,24 @@ failure_cooling_down() {
 }
 
 cmd_ensure() {
-  local pid i
+  local pid i refused
+  case "${1:-}" in
+    --turn) case "${2:-}" in start|end) record_turn "$2" ;; esac ;;
+  esac
   if [ -e "$STATE/.afk" ]; then echo "doorbell-owner: away mode"; return 0; fi
   if ! fm_supervision_needed "$STATE" "$GRACE"; then echo "doorbell-owner: not needed"; return 0; fi
   if ! fm_primary_endpoint_load "$STATE" "$FM_ROOT" "$FM_HOME"; then
     echo "doorbell-owner: unavailable - state/.primary-endpoint does not name this home's live lock-owning primary"
     return 3
   fi
-  if pid=$(live_owner_pid); then echo "doorbell-owner: running pid=$pid"; return 0; fi
+  if pid=$(live_owner_pid); then
+    if refused=$(refusal_summary "$pid"); then
+      echo "doorbell-owner: running pid=$pid - ring refused $refused"
+    else
+      echo "doorbell-owner: running pid=$pid"
+    fi
+    return 0
+  fi
   if failure_cooling_down; then
     echo "doorbell-owner: cooling down - a continuity failure is recorded in $FAILURE_RECORD"
     return 4
@@ -226,6 +280,7 @@ stop_child() {
 owner_cleanup() {
   trap - EXIT HUP INT TERM
   stop_child
+  rm -f "$REFUSED_RECORD" 2>/dev/null || true
   fm_lock_release "$OWNER_LOCK" 2>/dev/null || true
 }
 
@@ -283,12 +338,90 @@ ring_if_pending() {
   if [ "$STOP_AFTER_RING" -eq 0 ] && [ "$RING_FORCED" -eq 0 ] && ! main_pending; then
     RING_WANTED=0
     RUNG_SEQ=$seq
+    refusal_clear
     return 0
   fi
-  fm_primary_endpoint_ring_kiro "$STATE" "$FM_ROOT" "$FM_HOME" "$RING_KIND" || return 1
+  if ! fm_primary_endpoint_ring_kiro "$STATE" "$FM_ROOT" "$FM_HOME" "$RING_KIND"; then
+    refusal_track "${FM_PRIMARY_ENDPOINT_RING_REFUSAL:-unknown}"
+    return 1
+  fi
+  refusal_clear
   RING_WANTED=0
   RING_FORCED=0
   RUNG_SEQ=$seq
+}
+
+# ---- ring-refusal episode ---------------------------------------------------
+# One episode per run of refused rings while main is not mid-turn. The start is
+# kept in memory and the record is rewritten only when the episode opens, its
+# cause changes, or it is announced, never on every poll.
+REFUSED_SINCE=
+REFUSED_CAUSE=
+REFUSED_NOTIFIED=0
+
+# Epoch of main's last turn end (0 when no hook has reported one), or fail
+# while a turn is running.
+turn_idle_since() {
+  local state at
+  IFS=$'\t' read -r state at < "$TURN_RECORD" 2>/dev/null || { printf '0'; return 0; }
+  case "$state:$at" in
+    start:*) return 1 ;;
+    end:*[!0-9]*|end:) printf '0' ;;
+    end:*) printf '%s' "$at" ;;
+    *) printf '0' ;;
+  esac
+}
+
+refusal_write() {
+  local tmp
+  tmp=$(mktemp "$REFUSED_RECORD.XXXXXX") || return 0
+  if ! {
+    # Stamped with this owner's lock identity, so ensure never reports a dead
+    # owner's episode.
+    printf '%s\t%s\t%s\t%s\t%s\n' "$REFUSED_SINCE" "$REFUSED_CAUSE" "$REFUSED_NOTIFIED" \
+      "$(cat "$OWNER_LOCK/pid" 2>/dev/null)" "$(cat "$OWNER_LOCK/pid-identity" 2>/dev/null)"
+    # The bottom of the pane as the owner saw it, so the trigger can be named.
+    fm_backend_capture "$FM_PRIMARY_ENDPOINT_BACKEND" "$FM_PRIMARY_ENDPOINT_TARGET" 8 2>/dev/null \
+      | fm_composer_strip_ansi 2>/dev/null | tail -n 8 | cut -c1-200
+  } > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$REFUSED_RECORD" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+  fi
+}
+
+# Tell the person once per episode, outside the pane nothing can type into.
+# Bounded and detached, so a missing session bus never stalls the poll loop.
+refusal_alarm() {
+  local summary
+  summary="Since $(date -d "@$REFUSED_SINCE" +%H:%M 2>/dev/null), a Firstmate notification has been waiting and the main session's input box could not be rung ($REFUSED_CAUSE). Send or clear what is typed there."
+  command -v notify-send >/dev/null 2>&1 || return 0
+  ( timeout 10 notify-send --urgency=critical --app-name=Firstmate \
+      "Firstmate: the main session is not being rung" "$summary" ) </dev/null >/dev/null 2>&1 &
+}
+
+refusal_track() {  # <cause>
+  local now idle changed=0
+  now=$(date +%s)
+  if ! idle=$(turn_idle_since); then
+    refusal_clear
+    return 0
+  fi
+  if [ -z "$REFUSED_SINCE" ]; then
+    REFUSED_SINCE=$now; REFUSED_NOTIFIED=0; changed=1
+  elif [ "$idle" -gt "$REFUSED_SINCE" ]; then
+    REFUSED_SINCE=$idle; REFUSED_NOTIFIED=0; changed=1
+  fi
+  [ "$1" = "$REFUSED_CAUSE" ] || { REFUSED_CAUSE=$1; changed=1; }
+  if [ "$REFUSED_NOTIFIED" -eq 0 ] && [ $((now - REFUSED_SINCE)) -ge "$REFUSED_NOTIFY" ]; then
+    REFUSED_NOTIFIED=1; changed=1
+    refusal_alarm
+  fi
+  [ "$changed" -eq 0 ] && [ -f "$REFUSED_RECORD" ] || refusal_write
+}
+
+refusal_clear() {
+  [ -z "$REFUSED_SINCE" ] && [ ! -e "$REFUSED_RECORD" ] && return 0
+  REFUSED_SINCE=; REFUSED_CAUSE=; REFUSED_NOTIFIED=0
+  rm -f "$REFUSED_RECORD" 2>/dev/null || true
 }
 
 start_arm() {  # <predecessor-arm-pid>
@@ -463,7 +596,7 @@ cmd_run() {
 }
 
 case "${1:-}" in
-  ensure) cmd_ensure ;;
+  ensure) shift; cmd_ensure "$@" ;;
   run) cmd_run ;;
   -h|--help) sed -n '2,/^set -u$/p' "$0" | sed 's/^# \{0,1\}//; $d' ;;
   *) echo "usage: fm-primary-doorbell.sh ensure|run" >&2; exit 2 ;;

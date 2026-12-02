@@ -250,10 +250,16 @@ fm_primary_endpoint_failure_line() {  # <root>
 # fm_primary_endpoint_ring_kiro <state-dir> <root> <home> <wake|failure>
 # Type one constant line into the published pane and submit it, or return 1
 # without typing anything when the record does not load, away mode is active,
-# or the composer is not provably empty.
+# or the composer is not provably empty. A refusal names its cause in
+# FM_PRIMARY_ENDPOINT_RING_REFUSAL: away, endpoint, composer-<verdict>, or
+# send-<verdict>, so the owner can record a ring it keeps failing to deliver.
+# shellcheck disable=SC2034 # Output global, read by the sourcing caller.
+FM_PRIMARY_ENDPOINT_RING_REFUSAL=
 fm_primary_endpoint_ring_kiro() {
   local state=$1 root=$2 home=$3 kind=$4 composer line verdict
+  FM_PRIMARY_ENDPOINT_RING_REFUSAL=away
   [ ! -e "$state/.afk" ] || return 1
+  FM_PRIMARY_ENDPOINT_RING_REFUSAL=endpoint
   fm_primary_endpoint_load "$state" "$root" "$home" || return 1
   case "$kind" in
     wake) line=$(fm_primary_endpoint_doorbell_line "$FM_PRIMARY_ENDPOINT_ROOT") || return 1 ;;
@@ -261,9 +267,13 @@ fm_primary_endpoint_ring_kiro() {
     *) return 1 ;;
   esac
   composer=$(fm_backend_composer_state "$FM_PRIMARY_ENDPOINT_BACKEND" \
-    "$FM_PRIMARY_ENDPOINT_TARGET" '' kiro-cli 2>/dev/null) || return 1
+    "$FM_PRIMARY_ENDPOINT_TARGET" '' kiro-cli 2>/dev/null) || composer=unknown
+  FM_PRIMARY_ENDPOINT_RING_REFUSAL=composer-$composer
   [ "$composer" = empty ] || return 1
   verdict=$(fm_backend_send_text_submit "$FM_PRIMARY_ENDPOINT_BACKEND" \
-    "$FM_PRIMARY_ENDPOINT_TARGET" "$line" 1 0.4 0.3 2>/dev/null) || return 1
-  [ "$verdict" != send-failed ]
+    "$FM_PRIMARY_ENDPOINT_TARGET" "$line" 1 0.4 0.3 2>/dev/null) || verdict=send-failed
+  FM_PRIMARY_ENDPOINT_RING_REFUSAL=send-$verdict
+  [ "$verdict" != send-failed ] || return 1
+  # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
+  FM_PRIMARY_ENDPOINT_RING_REFUSAL=
 }
