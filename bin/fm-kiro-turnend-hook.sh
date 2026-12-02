@@ -172,8 +172,10 @@ KIRO_DOORBELL_PUBLISHED='KIRO_PRIMARY_ENDPOINT: structural wake doorbell publish
 # Keep the one doorbell owner running for this primary. Quiet by design: the
 # owner's own records say why it could not start, and the caller decides on any
 # fallback from the exit status (bin/fm-primary-doorbell.sh header).
-kiro_primary_doorbell_owner_ensure() {
-  "$SCRIPT_DIR/fm-primary-doorbell.sh" ensure </dev/null >/dev/null 2>&1
+# [--turn start|end] reports main's turn boundary, which the owner's
+# ring-refusal clock uses to ignore refusals while main is mid-turn.
+kiro_primary_doorbell_owner_ensure() {  # [--turn start|end]
+  "$SCRIPT_DIR/fm-primary-doorbell.sh" ensure "$@" </dev/null >/dev/null 2>&1
 }
 
 # Block a model-run watcher arm or checkpoint while the doorbell owner can run
@@ -277,7 +279,7 @@ if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
       fi
       kiro_primary_endpoint_ensure 1
       kiro_primary_mirror
-      kiro_primary_doorbell_owner_ensure || true
+      kiro_primary_doorbell_owner_ensure --turn start || true
       kiro_primary_doorbell_note
       # The queue remains durable until the model runs the exact
       # WAKE_ACK_REQUIRED command this drain prints after handling its context.
@@ -572,7 +574,7 @@ fm_session_lock_owned_by_self "$STATE" || exit 0
 if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
   kiro_primary_mirror
   kiro_primary_endpoint_ensure 0
-  kiro_primary_doorbell_owner_ensure
+  kiro_primary_doorbell_owner_ensure --turn end
   # Only a primary with no loadable endpoint (exit 3) falls back to the plain
   # arm below; a cooling-down or failed owner already rang its own notice.
   [ "$?" -eq 3 ] || exit 0
