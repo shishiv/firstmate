@@ -7,11 +7,11 @@ O alerta só conta assinaturas novas. O detalhe (qual erro, qual script, quais j
 ## Firstmate spec
 Objetivo: descobrir (1) qual é a causa provável do alerta, (2) se há possibilidade de crash do servidor, sim ou não e por quê, (3) se há perda de dado de jogador, (4) qual é a correção mínima, sem aplicá-la, e (5) qual prova a confirmaria.
 Janela do log: 15 minutos em torno da nota, de {WINDOW_SINCE} até {WINDOW_UNTIL} (UTC).
-Ler o log, somente leitura: ssh lloegrys-linux 'sudo -n docker logs --since {WINDOW_SINCE} --until {WINDOW_UNTIL} lloegrys-game 2>&1'
+Ler o log, somente leitura: ssh {SSH_HOST} 'sudo -n docker logs --since {WINDOW_SINCE} --until {WINDOW_UNTIL} {CONTAINER} 2>&1'
 Confirme que a saída existe antes de concluir "sem erro": um sudo que falha devolve vazio.
 Se a janela não mostra a assinatura nova, alargue só a leitura (a mesma linha de comando, outro --since) até achar a primeira ocorrência, e diga no relatório qual janela usou.
-Fontes documentadas, sem inventar caminho: /home/shiv/Projects/firstmate/data/acessos-lloegrys.md (seções 1, 2 e 6: host, container lloegrys-game, como ler o log).
-O que o live carrega agora: deploy/linux/release/remote.sh lloegrys-linux hoststate --target live, na sua cópia do repositório, somente leitura.
+Fontes documentadas, sem inventar caminho: {ACCESS_DOC} (seções 1, 2 e 6: host, container {CONTAINER}, como ler o log).
+O que o live carrega agora: deploy/linux/release/remote.sh {SSH_HOST} hoststate --target live, na sua cópia do repositório, somente leitura.
 O código do live é o da tag que o hoststate informa; leia o arquivo e a linha citados pelo log nessa tag, não na main.
 Limites: SOMENTE LEITURA.
 Não reinicie o container, não recarregue scripts, não rode /reload, não escreva no host, não use docker exec, não faça deploy.

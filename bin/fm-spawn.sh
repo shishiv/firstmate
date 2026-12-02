@@ -3509,7 +3509,7 @@ resolve_kimi_binary() {
 }
 
 # Resolve the kiro-cli agent CLI as an absolute path. This is the
-# /home/shiv/.local/bin/kiro-cli agent CLI (an Amazon Q CLI fork), NEVER the
+# ~/.local/bin/kiro-cli agent CLI (an Amazon Q CLI fork), NEVER the
 # /usr/bin/kiro Electron IDE - only `kiro-cli` is searched, never bare `kiro`.
 resolve_kiro_binary() {
   local candidate dir fallback

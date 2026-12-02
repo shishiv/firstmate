@@ -47,6 +47,9 @@ chmod +x "$CODE/bin/fm-spawn.sh" "$CODE/bin/fm-dispatch-resolve.sh"
 
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/data" "$HOME_DIR/config" "$HOME_DIR/projects/lloegrys-live"
 printf '## In flight\n\n## Queued\n\n## Done\n' >"$HOME_DIR/data/backlog.md"
+ACCESS_DOC="$TMP_ROOT/access.md"
+printf '# live host\nssh-host=example-host\ncontainer=example-game\naccess-doc=%s\n' "$ACCESS_DOC" \
+  >"$HOME_DIR/config/live-alert-scout"
 : >"$SPAWN_LOG"
 
 run_scout() {
@@ -78,8 +81,13 @@ test_valid_alert_dispatches_scout() {
   assert_not_contains "$brief" "{FIRSTMATE_SPEC}" "the spec placeholder must be filled"
   assert_not_contains "$brief" "{WINDOW_SINCE}" "template placeholders must all be filled"
   assert_contains "$brief" "$ALERT_TEXT" "the brief must carry the alert text"
-  assert_contains "$brief" "ssh lloegrys-linux 'sudo -n docker logs --since 2026-10-03T16:43:20Z --until 2026-10-03T16:58:20Z lloegrys-game 2>&1'" \
+  assert_contains "$brief" "ssh example-host 'sudo -n docker logs --since 2026-10-03T16:43:20Z --until 2026-10-03T16:58:20Z example-game 2>&1'" \
     "the brief must carry the read-only log command for the window"
+  assert_contains "$brief" "$ACCESS_DOC (seções" "the brief must name the configured access notes"
+  assert_contains "$brief" "remote.sh example-host hoststate" "the brief must name the configured host for hoststate"
+  assert_not_contains "$brief" "{SSH_HOST}" "the host placeholder must be filled"
+  assert_not_contains "$brief" "{CONTAINER}" "the container placeholder must be filled"
+  assert_not_contains "$brief" "{ACCESS_DOC}" "the access-notes placeholder must be filled"
   assert_contains "$brief" "SOMENTE LEITURA" "the brief must forbid writing to the host"
   bash -c '
     . "$1/bin/fm-dod-lib.sh"
@@ -156,6 +164,29 @@ test_escalate_leaves_item_undispatched() {
   pass "an escalate status leaves the item queued and names the follow-up command"
 }
 
+test_incomplete_live_config_is_refused() {
+  local id out rc config="$HOME_DIR/config/live-alert-scout" saved lines_before spawns
+  saved=$(cat "$config")
+  lines_before=$(wc -l <"$HOME_DIR/data/backlog.md")
+  spawns=$(wc -l <"$SPAWN_LOG")
+  id=$(queue_note "$ALERT_TEXT")
+  rm -f "$config"
+  rc=0; out=$(run_scout "$id" 2>&1) || rc=$?
+  expect_code 1 "$rc" "a home without the live-host config must refuse"
+  assert_contains "$out" "missing $config" "the refusal must name the missing file"
+  printf 'ssh-host=example-host\naccess-doc=/x.md\n' >"$config"
+  rc=0; out=$(run_scout "$id" 2>&1) || rc=$?
+  expect_code 1 "$rc" "a config without a container must refuse"
+  assert_contains "$out" "has no container= value" "the refusal must name the missing key"
+  printf '%s\n' "$saved" >"$config"
+  assert_equals "$lines_before" "$(wc -l <"$HOME_DIR/data/backlog.md")" "a refused config must not touch the backlog"
+  assert_absent "$HOME_DIR/data/lloegrys-live-alerta-$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')" \
+    "a refused config must not scaffold a brief"
+  assert_equals "$spawns" "$(wc -l <"$SPAWN_LOG")" "a refused config must not spawn"
+  pass "a missing or incomplete live-host config refuses before anything is created"
+}
+
+test_incomplete_live_config_is_refused
 test_valid_alert_dispatches_scout
 test_repeat_is_idempotent
 test_non_alert_note_is_refused

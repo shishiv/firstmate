@@ -4,7 +4,7 @@
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Trust this workspace?
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- /home/shiv/work/project
+ /home/user/work/project
 
  This folder can contain hooks, agents, MCP servers and workflows that run commands on your machine. Only trust folders
  you know.

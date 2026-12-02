@@ -978,9 +978,9 @@ SH
 test_kiro_workspace_hash_matches_the_measured_store() {
   local h
   . "$ROOT/bin/fm-kiro-lib.sh"
-  h=$(fm_kiro_workspace_hash /home/shiv/.treehouse/lloegrys-live-a2d2c7/44/lloegrys-live)
-  [ "$h" = 2ed4e38a014d6097 ] || fail "hash mismatch: $h"
-  [ "$(fm_kiro_workspace_hash /home/shiv/.treehouse/lloegrys-live-a2d2c7/44/lloegrys-live/)" = "$h" ] \
+  h=$(fm_kiro_workspace_hash /home/user/.treehouse/project-a2d2c7/44/project)
+  [ "$h" = 38b4a889efcf4c9d ] || fail "hash mismatch: $h"
+  [ "$(fm_kiro_workspace_hash /home/user/.treehouse/project-a2d2c7/44/project/)" = "$h" ] \
     || fail "a trailing slash must not change the hash"
   pass "fm-kiro-lib: workspace hash is sha256(path)[0:16], measured on kiro-cli 2.33.1"
 }

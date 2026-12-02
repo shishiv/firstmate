@@ -67,7 +67,8 @@
 #            registered until its owner concludes it with `handled`.
 # reconcile  Idempotent liveness entry the watcher calls on its ordinary cycle:
 #            republish every durably captured result with no handled
-#            acknowledgement yet - regardless of any earlier publication - and
+#            acknowledgement yet and no row for it still queued - regardless of
+#            any earlier, already-consumed publication - and
 #            start a runner for any registered source that has no live owner and
 #            no open task-owned round. A task-owned source whose task this home
 #            holds no record of (state/<id>.meta is gone: the task was cleaned
@@ -829,11 +830,35 @@ cmd_register_extension() {
   printf 'retire: bin/fm-procevent.sh retire %s --if-owner %s\n' "$id" "$registration_token"
 }
 
+# Append a result's check wake unless a row for its key is still queued. A
+# queued row is already the announcement: appending again would only duplicate
+# it, and every append reopens an announced downtime episode, so each watcher
+# cycle's reconcile would wake the next handling successor with
+# `check: rearm-resurface` until the result was handled. The check and the
+# append share one hold of the queue lock, which the drain's acknowledgement
+# also takes, and the already-queued case returns 0 because the result is
+# announced.
+publish_result_wake() {  # <queue-key> <payload>
+  local queued status=0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  while IFS= read -r queued; do
+    if [ "$queued" = "$1" ]; then
+      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+      return 0
+    fi
+  done < <(fm_wake_queued_keys_locked check)
+  fm_wake_append_locked check "$1" "$2" || status=$?
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$status"
+}
+
 # Publish every durably captured result with no handled acknowledgement yet.
 # Capture already happened, so this only turns durable state into durable
-# events - and it republishes on every call regardless of any earlier
-# publication, so a result stays eligible for re-announcement across restarts
-# and drains until `fm_procevent_mark_handled` records it.
+# events - and on every call it republishes a result whose row the drain has
+# already consumed, regardless of any earlier publication, so a result stays
+# eligible for re-announcement across restarts and drains until
+# `fm_procevent_mark_handled` records it. A result whose row is still queued
+# counts as published without a second row.
 publish_result() {  # <result-file>
   local result=$1 id seq adapter line status=1 owner_task='' message='' record=''
   local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record
@@ -916,7 +941,7 @@ EOF
       esac
     fi
     unset FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD
-    if fm_wake_append check "procevent:$id:$seq" "check: $line"; then
+    if publish_result_wake "procevent:$id:$seq" "check: $line"; then
       status=0
     fi
   fi

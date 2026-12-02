@@ -597,10 +597,13 @@ EOF
 
 # The spawn drives the real bin/fm-agy-trust.sh and the fake tmux's trust
 # lookup under this base PATH, and both read agy's settings store with node,
-# which runners do not keep in the system bin dirs. Carry the directory the
-# invoking environment resolves node from, the fm-kimi-harness shape.
+# which runners do not keep in the system bin dirs. Carry only node itself: the
+# directory node lives in can also hold real tools the spawn calls (agy,
+# no-mistakes, tasks-axi, treehouse), which would then answer in place of the
+# case's fakes, so a missing-agy case would find a real agy.
 NODE_BIN=$(command -v node) || fail "test needs node"
-NODE_BIN_DIR=$(dirname "$NODE_BIN")
+NODE_BIN_DIR="$TMP_ROOT/node-bin"
+mkdir -p "$NODE_BIN_DIR" && ln -sf "$NODE_BIN" "$NODE_BIN_DIR/node" || fail "cannot stage node for the base PATH"
 BASE_PATH=${FM_TEST_BASE_PATH:-$NODE_BIN_DIR:/usr/bin:/bin:/usr/sbin:/sbin}
 
 run_agy_spawn() {
