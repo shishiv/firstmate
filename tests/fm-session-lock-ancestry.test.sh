@@ -127,9 +127,9 @@ done
 # suite actually starts at (its own $$) reports as a bash child whose ppid leads
 # into the innermost acp frame 401.
 case "$pid" in
-  401) c=kiro-cli-chat; a='/home/shiv/.local/bin/kiro-cli-chat acp --trust-all-tools'; pp=402 ;;
-  402) c=bun; a='/home/shiv/.local/share/kiro-cli/bun /home/shiv/.local/share/kiro-cli/tui.js chat -a'; pp=403 ;;
-  403) c=kiro-cli-chat; a='/home/shiv/.local/bin/kiro-cli-chat chat -a'; pp=404 ;;
+  401) c=kiro-cli-chat; a='/home/user/.local/bin/kiro-cli-chat acp --trust-all-tools'; pp=402 ;;
+  402) c=bun; a='/home/user/.local/share/kiro-cli/bun /home/user/.local/share/kiro-cli/tui.js chat -a'; pp=403 ;;
+  403) c=kiro-cli-chat; a='/home/user/.local/bin/kiro-cli-chat chat -a'; pp=404 ;;
   404) c=kiro-cli; a='kiro-cli chat -a'; pp=405 ;;
   405) c=python3; a='python3 -'; pp=1 ;;
   1) c=init; a=init; pp=0 ;;

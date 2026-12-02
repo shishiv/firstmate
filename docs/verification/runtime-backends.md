@@ -10,7 +10,7 @@ Exact task chronology, branch names, temporary homes, local paths, process ids, 
 
 The live-harness-optin evidence below records a real Kiro coordination and its own routed worker cycle, not a simulator.
 The run used kiro-cli 2.22.1 on 2026-09-21 with model `gpt-5.6-luna` and effort `high`.
-The exact coordination launch command was `FM_HOME=/home/shiv/Projects/firstmate bin/fm-spawn.sh lloegrys-canary /home/shiv/Projects/firstmate-canary --harness kiro-cli --model gpt-5.6-luna --effort high --secondmate`.
+The exact coordination launch command was `FM_HOME=~/Projects/firstmate bin/fm-spawn.sh lloegrys-canary ~/Projects/firstmate-canary --harness kiro-cli --model gpt-5.6-luna --effort high --secondmate`.
 The coordination received routed work, wrote its own backlog and brief, dispatched and supervised its own scout, received the correlated routed return, and reconciled its own home.
 The scout produced `data/canary-inventory-r4/report.md` with 109 lines and 11,594 bytes, and the project clone remained unchanged.
 The live guard family that refreshes the Kiro lifecycle evidence is `FM_KIRO_LIVE_E2E=1 bash tests/fm-kiro-signals-live-e2e.test.sh`; the coordination result above is the recorded real-harness observation for this adapter.
@@ -197,7 +197,7 @@ bash tests/fm-kiro-agent-exit-live-e2e.test.sh
 
 ```
 1..1
-ok - kiro-cli 3.5.0 still throws both dead-agent messages fm_busy_kiro_agent_exited reads (/home/shiv/.local/share/kiro-cli/tui.js)
+ok - kiro-cli 3.5.0 still throws both dead-agent messages fm_busy_kiro_agent_exited reads (~/.local/share/kiro-cli/tui.js)
 FM_TEST_COMPLETE
 ```
 
@@ -908,7 +908,7 @@ The [Kiro account pool](../configuration.md#kiro-account-pool-configkiro-account
 Verified 2026-11-20 on kiro-cli 3.5.0 on Linux, with only the Kiro runner on `PATH` and a logged-in Kiro Enterprise data root.
 
 ```sh
-FM_WORKER_ACCOUNT_KIRO_ROOT=/home/shiv/.local/share-kiro-dev20 bash tests/fm-worker-account-live-e2e.test.sh
+FM_WORKER_ACCOUNT_KIRO_ROOT=~/.local/share-kiro-dev20 bash tests/fm-worker-account-live-e2e.test.sh
 ```
 
 ```
@@ -3992,7 +3992,7 @@ backend=hc target=default:t3
 --- herdr launcher identity from here
 rc=2
 --- spawn
-spawned hcproof1 harness=kiro-cli kind=scout window=default:t4 worktree=/home/shiv/.treehouse/demo-85d56a/1/demo
+spawned hcproof1 harness=kiro-cli kind=scout window=default:t4 worktree=~/.treehouse/demo-85d56a/1/demo
 spawn-rc=0
 ```
 

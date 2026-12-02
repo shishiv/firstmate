@@ -516,15 +516,15 @@ fm-claude-stop-autoarm: ok
 
 ### kiro-cli turn-end guard and session-start, 2026-09-19
 
-Verified against kiro-cli 2.22.1 (`/home/shiv/.local/bin/kiro-cli`, the agent CLI, not the `/usr/bin/kiro` IDE) over real PTY sessions.
+Verified against kiro-cli 2.22.1 (`~/.local/bin/kiro-cli`, the agent CLI, not the `/usr/bin/kiro` IDE) over real PTY sessions.
 
 The interactive session is a four-frame contiguous run with a `bun` interpreter interposed between two `kiro-cli-chat` frames, so a tool subprocess and the `stop` hook share the same run:
 
 ```text
 kiro-cli chat -a                                       (comm kiro-cli, outermost)
-  /home/shiv/.local/bin/kiro-cli-chat chat -a          (comm kiro-cli-chat)
-    /home/shiv/.local/share/kiro-cli/bun .../tui.js …  (comm bun, interposed)
-      /home/shiv/.local/bin/kiro-cli-chat acp …        (comm kiro-cli-chat, innermost)
+  ~/.local/bin/kiro-cli-chat chat -a                   (comm kiro-cli-chat)
+    ~/.local/share/kiro-cli/bun .../tui.js …           (comm bun, interposed)
+      ~/.local/bin/kiro-cli-chat acp …                 (comm kiro-cli-chat, innermost)
 ```
 
 Detection: run from inside a real kiro-cli tool subprocess carrying an inherited `CLAUDECODE=1`, `bin/fm-harness.sh` printed `kiro-cli` and `bin/fm-harness.sh ancestry` printed `comm kiro-cli` - the comm ancestry outranks the retained marker.
@@ -568,7 +568,7 @@ The timeout hook trapped `TERM`, backgrounded `sleep 300`, waited, and on `TERM`
 
 ### kiro-cli V3 primary doorbell, trusted launch, and composer footer, 2026-09-21
 
-Verified against kiro-cli 2.22.1 (`/home/shiv/.local/bin/kiro-cli`) with the V3 engine (KAS 0.66.4) over real tmux panes, isolated `FM_HOME` labs, and the operator's login `HOME` for authentication; no production home was touched.
+Verified against kiro-cli 2.22.1 (`~/.local/bin/kiro-cli`) with the V3 engine (KAS 0.66.4) over real tmux panes, isolated `FM_HOME` labs, and the operator's login `HOME` for authentication; no production home was touched.
 
 Trust and tool grants: `allowedTools: ["*"]` is not trust.
 Two production V3 scouts launched with that wildcard agent and no trust flag read files and ran shell without asking, then parked on `fs_write`'s Replace in File with `Replace in File requires approval · trust [session]` (`Allow / Always allow / Deny`) until the operator answered by hand.
