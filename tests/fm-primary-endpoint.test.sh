@@ -30,6 +30,15 @@ case "${1:-}" in
   send-keys)
     printf '%s\n' "$*" >> "$FM_PRIMARY_TEST_SEND_LOG"
     ;;
+  list-windows)
+    # Ten windows in every session, so a <session>:<index> target resolves.
+    for i in 0 1 2 3 4 5 6 7 8 9; do
+      case "$*" in
+        *'#{window_id}'*) printf '@%s|%s|w%s\n' "$i" "$i" "$i" ;;
+        *) printf 'w%s\n' "$i" ;;
+      esac
+    done
+    ;;
   *) exit 0 ;;
 esac
 SH
