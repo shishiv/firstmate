@@ -27,6 +27,10 @@ case "${1:-}" in
   capture-pane)
     cat "$FM_PRIMARY_TEST_SCREEN"
     ;;
+  list-windows)
+    # The tmux adapter checks exact window membership; the cases use windows 0 and 7.
+    printf '@1|0|primary\n@7|7|primary\n'
+    ;;
   send-keys)
     printf '%s\n' "$*" >> "$FM_PRIMARY_TEST_SEND_LOG"
     ;;
@@ -384,6 +388,7 @@ test_stop_hook_ensures_the_doorbell_owner() {
   # A running doorbell owner is the whole Stop continuity: no arm is forked.
   out=$(run_ensure_hook "$dir" Stop self) || fail "Stop doorbell scenario failed: $out"
   assert_grep 'doorbell ensure' "$dir/doorbell.log" "Stop did not ensure the doorbell owner"
+  assert_grep 'doorbell ensure --turn end' "$dir/doorbell.log" "Stop did not report main's turn end to the doorbell owner"
   sleep 1
   assert_absent "$dir/arm.log" "Stop armed a watcher although the doorbell owner is running"
 
@@ -480,6 +485,7 @@ test_published_line_forbids_a_model_arm() {
   assert_contains "$line" 'never run bin/fm-watch-arm.sh' "the published line does not forbid a model arm: $line"
   case "$line" in *'keep one cycle armed'*) fail "the published line still tells the model to arm: $line" ;; esac
   assert_grep 'doorbell ensure' "$dir/doorbell.log" "lock-owning UserPromptSubmit did not ensure the doorbell owner"
+  assert_grep 'doorbell ensure --turn start' "$dir/doorbell.log" "UserPromptSubmit did not report main's turn start to the doorbell owner"
   pass "Kiro primary UserPromptSubmit: ensures the doorbell owner and its published line forbids a model-run arm"
 }
 test_published_line_forbids_a_model_arm
