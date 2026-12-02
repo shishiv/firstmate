@@ -1371,9 +1371,10 @@ test_kiro_resumed_primary_retakes_a_dead_lock_and_stop_returns_promptly() {
   # Kiro fires SessionStart only for a conversation's first prompt, so a
   # primary resumed after its old process died reaches UserPromptSubmit with a
   # dead lock owner. The tracked hook must take the helm there, never while a
-  # live session holds the lock, and its Stop re-arm must not hold the turn end
-  # for the watcher cycle bin/fm-watch-arm.sh waits on.
-  local dir root state log harness dead owner prompt_cmd stop_cmd out elapsed i
+  # live session holds the lock. With a task in flight, no watcher, and no
+  # endpoint, its Stop answers at once with one block reply and forks no arm,
+  # because the continuation's own checkpoint starts the watcher.
+  local dir root state log harness dead owner prompt_cmd stop_cmd out elapsed
   dir="$TMP_ROOT/resumed-primary"
   root="$dir/firstmate"
   state="$root/state"
@@ -1414,7 +1415,7 @@ fire UserPromptSubmit "$FM_TEST_PROMPT_CMD" > "$FM_TEST_DIR/prompt.out"
 fire UserPromptSubmit "$FM_TEST_PROMPT_CMD" >> "$FM_TEST_DIR/prompt.out"
 [ "${FM_TEST_STOP:-0}" = 1 ] || exit 0
 start=$SECONDS
-fire Stop "$FM_TEST_STOP_CMD"
+fire Stop "$FM_TEST_STOP_CMD" > "$FM_TEST_DIR/stop.out"
 printf '%s\n' $((SECONDS - start)) > "$FM_TEST_DIR/stop.seconds"
 SH
   run_session() {  # [FM_TEST_STOP=1]
@@ -1450,13 +1451,12 @@ SH
   [ "$(head -n 1 "$state/.lock")" = "$(cat "$dir/session.pid")" ] \
     || fail "the resumed primary did not retake the dead owner's lock"
   elapsed=$(cat "$dir/stop.seconds")
-  [ "$elapsed" -le 2 ] || fail "the Stop re-arm held the turn end for ${elapsed}s"
-  if command -v setsid >/dev/null 2>&1; then
-    i=0
-    while [ "$i" -lt 100 ] && ! grep -q '^arm$' "$log"; do sleep 0.1; i=$((i + 1)); done
-    grep -q '^arm$' "$log" || fail "the resumed primary's Stop never reached the watcher re-arm"
-  fi
-  pass "Kiro: a resumed primary retakes a dead lock on its first prompt and Stop re-arms without holding the turn"
+  [ "$elapsed" -le 2 ] || fail "the Stop held the turn end for ${elapsed}s"
+  [ "$(jq -r '.decision' "$dir/stop.out" 2>/dev/null)" = block ] \
+    || fail "the resumed primary's blind Stop did not answer with a block reply: $(cat "$dir/stop.out")"
+  sleep 1
+  ! grep -q '^arm$' "$log" || fail "the resumed primary's blocked Stop also forked an arm"
+  pass "Kiro: a resumed primary retakes a dead lock on its first prompt and its blind Stop answers with one block reply without holding the turn"
 }
 
 test_kiro_effort_xhigh_and_max_ride_the_launch() {
