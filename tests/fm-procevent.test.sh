@@ -580,6 +580,7 @@ assert_contains "$(wake_payloads "$HTERM")" "procevent endnow ends-src 1" "the t
 [ "$(count_results "$HTERM" ends-src)" = 1 ] || fail "terminal retirement lost or duplicated the captured result"
 TERMINAL_RESULT=$(first_result "$HTERM" ends-src || true)
 assert_grep 'terminal payload' "$TERMINAL_RESULT" "automatic retirement retains the captured output verbatim"
+mv "$HTERM/state/.wake-queue" "$HTERM/state/.wake-queue.drained"
 out=$(pe_adapter "$HTERM" reconcile)
 assert_contains "$out" "started=0" "a retired terminal source is never restarted"
 assert_contains "$out" "published=1" "an unhandled terminal result is still re-announced until acknowledged"

@@ -305,6 +305,83 @@ test_handling_successor_resurfaces_a_row_appended_during_startup() {
   pass "a handling successor resurfaces a row appended during startup"
 }
 
+# T4: a captured process-event result whose wake is still queued must not be
+# appended again by every watcher cycle's reconcile. Each append opened a new
+# downtime generation over the announced one, so every handling successor woke
+# at once with `check: rearm-resurface` and queued one more copy of the row.
+
+# watch_cycle <home> <out> <successor> <window-tenths>: one real watcher run;
+# prints "woke" or "quiet" when the window passes without a wake.
+watch_cycle() {
+  local home=$1 out=$2 successor=$3 window=$4 pid i=0
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_WATCH_HANDLING_SUCCESSOR="$successor" FM_POLL=1 FM_SIGNAL_GRACE=0 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    bash "$WATCH" > "$out" 2> "$out.err" &
+  pid=$!
+  while [ "$i" -lt "$window" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    printf 'quiet\n'
+    return 0
+  fi
+  wait "$pid" || fail "watcher exited unsuccessfully: $(cat "$out.err")"
+  printf 'woke\n'
+}
+
+queued_key_rows() {  # <state> <key>
+  awk -F '\t' -v key="$2" '$4 == key { n++ } END { print n + 0 }' "$1/.wake-queue" 2>/dev/null || printf '0\n'
+}
+
+test_queued_procevent_result_does_not_reopen_announced_recovery() {
+  local home="$TMP_ROOT/t4-home" state key="procevent:src-storm:11" announced verdict
+  state="$home/state"
+  mkdir -p "$state/procevent" "$state/procevent-inbox" "$home/config"
+  fm_test_track_watcher_state "$state"
+  touch "$state/home-summary.json"
+  printf 'review feedback\n' > "$state/procevent-inbox/src-storm.11.result"
+  printf 'lavish\n' > "$state/procevent-inbox/src-storm.11.adapter"
+  chmod 0600 "$state/procevent-inbox/src-storm.11.result" "$state/procevent-inbox/src-storm.11.adapter"
+
+  verdict=$(watch_cycle "$home" "$home/out.0" 0 100)
+  if [ "$verdict" != woke ] || ! grep -Fx "check: process-event result captured: $key" "$home/out.0" >/dev/null; then
+    fail "the first cycle did not surface the captured result: $verdict $(cat "$home/out.0")"
+  fi
+  # The handling successor of that delivery polls (and reconciles) several
+  # times with the row still queued. It must stay quiet and leave the episode
+  # announced.
+  verdict=$(watch_cycle "$home" "$home/out.1" 1 35)
+  [ "$verdict" = quiet ] \
+    || fail "the handling successor woke again over the delivered result: $(cat "$home/out.1")"
+  announced=$(cat "$state/.watcher-down")
+  case "$announced" in
+    announced:downtime:*) ;;
+    *) fail "the delivered episode was not left announced: $announced" ;;
+  esac
+  [ "$(queued_key_rows "$state" "$key")" = 1 ] \
+    || fail "successor cycles appended $key again: $(queued_key_rows "$state" "$key") rows"
+
+  for _ in 1 2 3; do
+    FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-procevent.sh" reconcile >/dev/null 2>&1 \
+      || fail "reconcile failed"
+  done
+  [ "$(cat "$state/.watcher-down")" = "$announced" ] \
+    || fail "reconcile reopened the announced episode: $announced -> $(cat "$state/.watcher-down")"
+  [ "$(queued_key_rows "$state" "$key")" = 1 ] \
+    || fail "reconcile appended $key again while it was queued: $(queued_key_rows "$state" "$key") rows"
+
+  # The drain consumed the row but nothing recorded the result handled: the
+  # next reconcile must announce it again.
+  awk -F '\t' -v key="$key" '$4 != key' "$state/.wake-queue" > "$state/.wake-queue.tmp"
+  mv -f "$state/.wake-queue.tmp" "$state/.wake-queue"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-procevent.sh" reconcile >/dev/null 2>&1 \
+    || fail "reconcile failed after the drain"
+  [ "$(queued_key_rows "$state" "$key")" = 1 ] || fail "an unhandled result was not announced again once its row was consumed"
+  pass "a queued process-event result neither reopens an announced recovery nor queues again"
+}
+
+test_queued_procevent_result_does_not_reopen_announced_recovery
 test_handling_successor_does_not_go_blind
 test_handling_successor_resurfaces_a_row_appended_during_startup
 test_unacknowledged_recovery_is_announced_once_per_generation
