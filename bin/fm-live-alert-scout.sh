@@ -35,16 +35,27 @@
 # the cause sits mostly before the note.
 #
 # Template placeholders: {NOTE_ID} {NOTE_AT} {WINDOW_SINCE} {WINDOW_UNTIL}
-# {NOTE_BODY}. The template holds two sections, "## Captain's intent" and
-# "## Firstmate spec", exactly as the scout brief does.
+# {NOTE_BODY} {SSH_HOST} {CONTAINER} {ACCESS_DOC}. The template holds two
+# sections, "## Captain's intent" and "## Firstmate spec", exactly as the scout
+# brief does.
+#
+# Live host (config/live-alert-scout): the local, gitignored file names where
+# the scout reads the game log, as `key=value` lines; blank lines and `#`
+# comments are ignored.
+#   ssh-host=<ssh destination of the live host>     fills {SSH_HOST}
+#   container=<docker container of the game>        fills {CONTAINER}
+#   access-doc=<absolute path of the access notes>  fills {ACCESS_DOC}
+# A missing file, or a missing or empty value, refuses before anything is
+# created, so no brief ever carries an unfilled placeholder.
 #
 # Exit codes: 0 scout dispatched or already present; 1 refused (bad id, note
-# missing, not an alert, missing template or project); 2 usage; 3 item created
-# but not dispatched (escalate status, or a tool failed - stderr names it).
+# missing, not an alert, missing or incomplete live-host config, missing template
+# or project); 2 usage; 3 item created but not dispatched (escalate status, or
+# a tool failed - stderr names it).
 #
-# Environment: FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE and
-# FM_PROJECTS_OVERRIDE select the operational home exactly as the sibling
-# scripts do.
+# Environment: FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE,
+# FM_CONFIG_OVERRIDE and FM_PROJECTS_OVERRIDE select the operational home
+# exactly as the sibling scripts do.
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,6 +63,7 @@ FM_ROOT="$(cd "$SELF_DIR/.." && pwd)"
 FM_HOME="${FM_HOME:-$FM_ROOT}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 INBOX="$STATE/inbox"
 TEMPLATE="$FM_ROOT/docs/templates/live-alert-scout.md"
@@ -117,6 +129,19 @@ AT_EPOCH=$(epoch_of "$NOTE_AT") || refuse "note $NOTE_ID has an unreadable at= t
 WINDOW_SINCE=$(utc_of $((AT_EPOCH - WINDOW_BEFORE)))
 WINDOW_UNTIL=$(utc_of $((AT_EPOCH + WINDOW_AFTER)))
 
+LIVE_CONFIG="$CONFIG/live-alert-scout"
+[ -f "$LIVE_CONFIG" ] && [ -r "$LIVE_CONFIG" ] \
+  || refuse "missing $LIVE_CONFIG; it must name ssh-host=, container= and access-doc= (see --help)"
+live_config_value() {  # <key>
+  sed -n "s/^$1=//p" "$LIVE_CONFIG" | tail -n 1
+}
+SSH_HOST=$(live_config_value ssh-host)
+CONTAINER=$(live_config_value container)
+ACCESS_DOC=$(live_config_value access-doc)
+for value in "ssh-host=$SSH_HOST" "container=$CONTAINER" "access-doc=$ACCESS_DOC"; do
+  [ -n "${value#*=}" ] || refuse "$LIVE_CONFIG has no ${value%%=*}= value"
+done
+
 [ -r "$TEMPLATE" ] || refuse "missing template $TEMPLATE"
 [ -d "$PROJECTS/$REPO" ] || refuse "project $REPO is not cloned at $PROJECTS/$REPO"
 
@@ -134,6 +159,9 @@ fill() {  # <text>
   text=${text//"{NOTE_AT}"/"$NOTE_AT"}
   text=${text//"{WINDOW_SINCE}"/"$WINDOW_SINCE"}
   text=${text//"{WINDOW_UNTIL}"/"$WINDOW_UNTIL"}
+  text=${text//"{SSH_HOST}"/"$SSH_HOST"}
+  text=${text//"{CONTAINER}"/"$CONTAINER"}
+  text=${text//"{ACCESS_DOC}"/"$ACCESS_DOC"}
   text=${text//"{NOTE_BODY}"/"$NOTE_BODY"}
   printf '%s\n' "$text"
 }

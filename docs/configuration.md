@@ -843,6 +843,13 @@ The same cleanup stops the processes the task started and brings down the Compos
 `bin/fm-task-resources-stop.sh` owns the template rules, the refusals, and how a task's processes are proved to be its own.
 The file is a per-machine choice and is not inherited by secondmate homes.
 
+## Live alert scout host (config/live-alert-scout)
+
+The local, gitignored `config/live-alert-scout` tells `bin/fm-live-alert-scout.sh` where the scout it dispatches reads the live game log: the SSH destination of the live host, the game's Docker container, and the absolute path of the operator's access notes.
+Without the file or any of its three values the script refuses before it creates a backlog item or brief, so a brief never carries an unfilled host placeholder.
+The file is a per-machine choice and is not inherited by secondmate homes.
+The script's header owns the `key=value` format.
+
 ## Lane capacity (config/lane-capacity)
 
 The optional local, gitignored `config/lane-capacity` file says how many ship and scout lanes this home should run at once, and when it should stop taking more.
