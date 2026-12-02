@@ -1405,7 +1405,7 @@ test_paused_until_near_future_is_quiet_before_the_cadence() {
 test_an_unchanged_pause_logs_one_absorb_line_not_one_per_poll() {
   local dir state key lines i
   dir=$(paused_until_fixture pause-log-once "$(( $(date +%s) + 120 ))" 60); state="$dir/state"
-  key=$(printf '%s' test:fm-until | tr '.:/' '___')
+  key=$(watch_window_key test:fm-until)
   until_watch "$dir" 240
   for i in 1 2 3 4 5 6 7 8 9 10; do
     wait_poll_cycle "$state" "$UNTIL_PID" \
