@@ -681,6 +681,22 @@ ok - Kiro V3 primary doorbell-owner continuity passed
 
 `FM_KIRO_RESUME_LIVE_E2E=1 bash tests/fm-kiro-resume-live-e2e.test.sh` does not pass on 2.24.1: `chat --list-sessions --format json` now lists an account-level `"executionTarget":"cloud-sandbox"` session under every cwd, so its exactly-one-session check fails, and with a local-only filter its primary step still fails with `not ok - the launched primary's SessionStart did not take the lock`.
 
+### kiro-cli 3.8.1 Stop block reply, 2026-12-02
+
+Verified against kiro-cli 3.8.1 on 2026-12-02, 02:00-02:50 UTC, with model `claude-haiku-5.5`, in private tmux servers and temporary homes; no production home was touched.
+Each session ran as `env -i HOME="$HOME" PATH="$PATH" TERM=xterm-256color LANG=C.UTF-8 KIRO_HOME="$LAB/kiro-home" kiro-cli chat -a --model claude-haiku-5.5`, with the same `settings/cli.json` as the 2.24.1 probes.
+
+| Probe | Observed on 3.8.1 |
+|---|---|
+| `Stop` prints `{"decision":"block","reason":"reply BANANA"}` and exits 0 (the 2.24.1 probe hook file, unchanged) | The same turn continues once: `• PONGBANANA`, and `stop-fired.log` gains one line. |
+| A second prompt in the same session | `Stop` fires again for that turn and the reply continues once more: `• OKBANANA`. |
+| The prompt is cancelled with `Esc` while streaming | `Stop` does not fire. |
+| `Stop` payload | `{"session_id":"sess_...","hook_event_name":"Stop","cwd":"..."}`, no `stop_hook_active`. |
+
+The shipped adapter, end to end: a plain git copy of the branch with only the tracked `firstmate-stop` registration in `.kiro/hooks/fm-firstmate.json`, one `state/demo.meta`, no watcher, the kiro-cli pid written to `state/.lock`, and no `TMUX_PANE`, so no endpoint can be published and `bin/fm-primary-doorbell.sh ensure` exits 3.
+After the reply `PONG`, the continuation carried the guard's `TURN WOULD END BLIND - SUPERVISION IS OFF` banner, and the model ran `bin/fm-watch-checkpoint.sh --seconds 180`, whose watcher then held the home lock.
+In an earlier build that also forked the backstop `bin/fm-watch-arm.sh` in the same `Stop`, that checkpoint refused with `watcher: already running`, which is why a blocked `Stop` forks no arm.
+
 ## Watcher continuity
 
 The cross-harness evidence combines the 2026-07-17 live pass with Claude's replacement Stop-owned path revalidated on 2026-09-21, all against isolated project and home state.

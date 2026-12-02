@@ -19,7 +19,8 @@ Foreground checkpoint fallback, when the digest reported the doorbell unavailabl
 8. Ordinary wake: if the command prints `signal:`, `stale:`, `check:`, or `heartbeat`, drain queued wakes, handle that wake, then start the next checkpoint.
 9. If the command prints `checkpoint:` or exits 124 with no wake, drain queued wakes anyway, process any queued captain message now visible in the pane, then start the next checkpoint.
 10. Failure or missing cycle only: drain queued wakes, inspect the failure, then start a fresh foreground checkpoint.
-11. Without a published endpoint no doorbell owner runs, so the `Stop` hook's plain `bin/fm-watch-arm.sh` re-arm is only a backstop that keeps the durable queue fed.
+11. Without a published endpoint no doorbell owner runs, so the `Stop` hook's plain `bin/fm-watch-arm.sh` re-arm, which it forks only when it does not block the turn end (step 12), is only a backstop that keeps the durable queue fed.
+12. A fallback turn that ends without a live watcher continues once with the reason `TURN WOULD END BLIND - SUPERVISION IS OFF` from the `Stop` hook: start the next checkpoint before ending the turn, because that continuation ends with no further `Stop`.
 
 kiro-cli cannot reason while a foreground tool call is running, which is why the doorbell path is preferred: it returns control at every turn end, so captain messages and queued wakes are handled without holding the pane inside a checkpoint.
 

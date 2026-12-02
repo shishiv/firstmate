@@ -313,7 +313,9 @@ The registrations in detail:
   That owner, not the hook, owns watcher continuity and the doorbell it rings into the pane published as `state/.primary-endpoint`, while the `UserPromptSubmit` hook attaches the drained queue as that turn's context ([`watcher-continuity.md`](watcher-continuity.md#kiro-doorbell-owner)).
   Only when no endpoint loads does the `Stop` hook fall back to forking one plain `bin/fm-watch-arm.sh` cycle, which just keeps actionable events flowing into the durable wake queue.
   When no endpoint can be published, kiro-cli falls back to model-driven supervision exactly like Codex and the unknown-harness fallback: [`supervision-protocols/kiro-cli.md`](supervision-protocols/kiro-cli.md) owns both paths and how the session-start digest selects between them.
-  Neither path satisfies the "block or force one bounded follow-up" invariant above at the hook boundary; the owner narrows the blind window to its ring's own refusals (a busy pane or a non-empty composer), which it retries itself, while the row stays durable for the next turn's `UserPromptSubmit` drain.
+  On that fallback the `Stop` hook first runs the shared guard and, when it would block, prints its exit-2 banner as one `{"decision":"block","reason":...}` reply instead of forking the arm, because the continuation's own foreground checkpoint starts the watcher and an arm already running makes that checkpoint refuse.
+  That reply is the only `Stop` continuation kiro-cli honors; it fires no further `Stop`, so it is bounded to one per turn, and a cancelled turn fires no `Stop` at all ([verification](verification/supervision.md#kiro-cli-381-stop-block-reply-2026-12-02)).
+  The doorbell path does not satisfy the "block or force one bounded follow-up" invariant above at the hook boundary; the owner narrows the blind window to its ring's own refusals (a busy pane or a non-empty composer), which it retries itself, while the row stays durable for the next turn's `UserPromptSubmit` drain.
 
 ### Claude and Codex blocking
 
@@ -574,7 +576,7 @@ That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it alwa
 - The blocking and bounded-follow-up mechanisms are limited to the primary integrations listed above.
 - OpenCode headless mode and untrusted Grok project hooks remain fail-open at the host boundary.
 - Cursor's `stop` step does not fire in headless `cursor-agent -p`, the same class of limit as OpenCode headless; firstmate primaries run interactive.
-- kiro-cli's `Stop` hook can neither block the turn end (exit 2 is a no-op on `Stop`) nor deliver a follow-up (no stdout or `followup_message` continuation), so it only keeps the doorbell owner running and cannot force a blind turn to continue; the owner's doorbell into the published primary pane is what starts the wake-handling turn, with `bin/fm-watch-checkpoint.sh` as the fallback when no endpoint is published, and firstmate primaries run interactive because the interactive TUI needs a genuine PTY.
+- kiro-cli's `Stop` hook cannot block the turn end with exit 2 or a `followup_message`, and its one honored continuation, a `{"decision":"block"}` reply, ends with no further `Stop`, so the hook keeps the doorbell owner running and forces only that one continuation, on the fallback path; the owner's doorbell into the published primary pane is what starts the wake-handling turn, with `bin/fm-watch-checkpoint.sh` as the fallback when no endpoint is published, and firstmate primaries run interactive because the interactive TUI needs a genuine PTY.
 - A Cursor primary must be launched with `--trust`, or its project hooks never load and the whole integration is inert.
 - Cursor's `preCompact` step is deliberately unregistered.
   Its response can return only `user_message` and it is absent from Cursor's `additional_context` step set, so a post-compaction re-emit needs its own design and is deferred to a follow-up ([`sessionstart-nudge.md`](sessionstart-nudge.md) owns that uncovered surface).
@@ -616,6 +618,8 @@ That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it alwa
 
 `tests/fm-turnend-foreign-owner-arm-fix.test.sh` runs the extracted isolated executable reproduction against real auto-arm and turn-end guard scripts.
 It proves that a live foreign owner still prevents arming while repeated non-owner Stops receive a diagnostic and exit safely.
+
+`tests/fm-primary-endpoint.test.sh` runs the shipped kiro-cli `Stop` hook with the real guard when no doorbell owner can run: one block reply and no arm for a blind turn end, the away-mode repair, and no reply for `SessionEnd`, an unsupervised home, or a running doorbell owner.
 
 `tests/fm-guard-stale-banner.test.sh` covers the pull-guard predicate for each supervision model:
 
