@@ -143,8 +143,10 @@ assert_task_labels() {  # <id> <terminal-addr>
   labels=$("$ROOT/bin/fm-hc-lab.sh" run "$HC_TEST_SES" get "$2" --json \
     | jq -r '.labels["herdr.space"], .labels["herdr.tab"], .labels["firstmate.task"], .labels["firstmate.home"]' 2>/dev/null) \
     || fail "hc get on the spawned task terminal failed for $1"
-  [ "$(printf '%s\n' "$labels" | sed -n 1p)" = "fm-$HOMETAG" ] \
-    || fail "$1's herdr.space must be fm-$HOMETAG, got: $labels"
+  # A crewmate opens its project's space, fm-p-<project folder>
+  # (fm_backend_hc_placement in bin/backends/hc.sh).
+  [ "$(printf '%s\n' "$labels" | sed -n 1p)" = "fm-p-$(basename -- "$PROJ")" ] \
+    || fail "$1's herdr.space must be fm-p-$(basename -- "$PROJ"), got: $labels"
   [ "$(printf '%s\n' "$labels" | sed -n 2p)" = "$HOMETAG-fm-$1" ] \
     || fail "$1's herdr.tab must be $HOMETAG-fm-$1, got: $labels"
   [ "$(printf '%s\n' "$labels" | sed -n 3p)" = "fm-$1" ] \

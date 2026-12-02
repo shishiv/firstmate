@@ -562,6 +562,7 @@ fm_backend_hc_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <s
   case "$rc" in
     0) ;;
     9)
+      # bin/fm-primary-endpoint-lib.sh reads this wording to record a refused ring.
       echo "error: hc send refused $target - the terminal is blocked waiting on input (never forced): $out" >&2
       printf 'unknown'
       return 0
