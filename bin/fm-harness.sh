@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Detect the agent harness this process tree runs on.
-# Usage: fm-harness.sh                  print own harness: claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|agy|devin|commandcode|polytoken|cortex|kiro-cli|kirocrew|unknown
+# Usage: fm-harness.sh                  print own harness: claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|agy|devin|commandcode|polytoken|cortex|kiro-cli|kirocrew|hermes|unknown
 #        fm-harness.sh crew             print the effective CREWMATE harness
 #                                        (config/crew-harness; "default" resolves to own)
 #        fm-harness.sh secondmate [id]  print the harness the PRIMARY uses to launch
@@ -81,14 +81,24 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-gemini-lib.sh"
 # The session lock's library owns the shared ancestry walk (FM_ANCESTRY_MAX_HOPS,
 # fm_ancestry_parent_pid) and kiro-cli's process identity, so detection here and
-# the lock's ownership walk climb the same chain the same distance.
+# the lock's ownership walk climb the same chain the same distance. Otherwise the
+# deeply nested Codex SessionStart probes can miss the native process while the
+# session lock still names it; see docs/verification/runtime-backends.md for
+# measured hook depths.
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+# shellcheck source=bin/fm-hermes-process-lib.sh
+. "$SCRIPT_DIR/fm-hermes-process-lib.sh"
+# shellcheck source=bin/fm-omp-process-lib.sh
+. "$SCRIPT_DIR/fm-omp-process-lib.sh"
 
 # Print the harness named by a verified environment marker, or nothing when no
 # marker is present. Markers only report what the environment CLAIMS; detect_own
 # decides whether that claim survives contradicting ancestry.
 harness_marker() {
+  if [ "${FM_HERMES_HARNESS:-}" = hermes ] && [ "$(harness_ancestry | awk '{print $2}')" = hermes ]; then
+    echo hermes; return
+  fi
   # Cursor is tested BEFORE claude, deliberately. cursor-agent does NOT clear an
   # inherited CLAUDECODE, so a cursor session started by hand from a claude
   # primary carries BOTH markers and whichever is tested first wins. This
@@ -176,15 +186,16 @@ harness_marker() {
   return 0
 }
 
-# True when an exact `omp` process sits in this process's ancestry, walked the
-# shared distance. The same anchored match as the ancestry walk below, kept
-# separate so the marker precedence above can demand real process evidence
+# True when an omp process sits in this process's ancestry, walked the shared
+# distance. The same identity as the ancestry walk below (bin/fm-omp-process-lib.sh),
+# kept separate so the marker precedence above can demand real process evidence
 # before trusting FM_OMP_HARNESS.
 ancestry_names_omp() {
-  local pid=$$ comm hop
+  local pid=$$ comm args hop
   for ((hop = 0; hop < FM_ANCESTRY_MAX_HOPS; hop++)); do
     comm=$(ps -o comm= -p "$pid" 2>/dev/null) || return 1
-    [ "$(basename -- "$comm")" = omp ] && return 0
+    args=$(ps -o args= -p "$pid" 2>/dev/null) || args=
+    fm_omp_process_matches "$comm" "$args" && return 0
     pid=$(fm_ancestry_parent_pid "$pid") || return 1
   done
   return 1
@@ -208,6 +219,20 @@ harness_process_verdict() {  # <pid>
   fi
   if fm_gemini_path_is_gemini "$comm"; then
     echo "comm gemini"
+    return
+  fi
+  args=$(ps -o args= -p "$pid" 2>/dev/null) || args=
+  if fm_hermes_process_matches "$args" "$pid"; then
+    echo "comm hermes"
+    return
+  fi
+  # omp, compiled binary or bun package (bin/fm-omp-process-lib.sh owns both
+  # shapes). It sits above the node*|python* interpreter fallback deliberately:
+  # the optional claude-bridge extension runs a nested executable literally
+  # named `claude` with its own node child, and that fallback's *claude* args
+  # glob would otherwise claim it if that subtree were ever walked.
+  if fm_omp_process_matches "$comm" "$args"; then
+    echo "comm omp"
     return
   fi
   case "$(basename -- "$comm")" in
@@ -241,15 +266,6 @@ harness_process_verdict() {  # <pid>
     # is why detect_own keeps a marker that agrees on the family.
     pi-signed) echo "comm pi"; return ;;
     pi) echo "comm pi"; return ;;
-    # omp is a Bun-compiled single binary whose process name is exactly `omp`
-    # (verified, omp 18.1.11: `ps -o comm=` reports omp from both its `!`
-    # bash path and the model's bash tool). Anchored, never *omp*, so ompd,
-    # comp, and similar unrelated commands are not misread as this harness.
-    # It sits above the node*|python* interpreter fallback deliberately: the
-    # optional claude-bridge extension runs a nested executable literally
-    # named `claude` with its own node child, and that fallback's *claude*
-    # args glob would otherwise claim it if that subtree were ever walked.
-    omp) echo "comm omp"; return ;;
     # agy (Antigravity CLI) is a Go-compiled single binary whose process name
     # is exactly `agy` (verified, agy 1.2.0: `ps -o comm=` reports agy and
     # Herdr's process-info reports name agy with argv[0] agy). Anchored, never
@@ -292,6 +308,7 @@ harness_process_verdict() {  # <pid>
     # marker a parent harness could not also carry, so like devin it is
     # detected by anchored ancestry alone.
     cortex) echo "comm cortex"; return ;;
+    hermes) echo "comm hermes"; return ;;
     # Command Code runs as a node bundle that sets its own process title, so
     # the kernel process name is exactly `command-code` (verified, Command Code
     # 1.74.1: comm=command-code and the rewritten argv is the same word).
@@ -453,7 +470,7 @@ supervision_primary_pin() {
   local pin=${FM_SUPERVISION_PRIMARY_HARNESS:-}
   [ "${FM_SUPERVISION_ACTOR:-}" = branch ] && [ -n "$pin" ] || return 0
   case "$pin" in
-    claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|agy|devin|commandcode|polytoken|cortex|kiro-cli|kirocrew)
+    claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|agy|devin|commandcode|polytoken|cortex|kiro-cli|kirocrew|hermes)
       printf '%s\n' "$pin"
       ;;
     *)

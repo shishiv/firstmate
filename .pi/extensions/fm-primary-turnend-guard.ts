@@ -676,6 +676,18 @@ export default function (pi: ExtensionAPI) {
     let command: string;
     if (event.toolName === "bash") {
       if (nested && (typeof input?.command !== "string" || !input.command || input.command.includes("\0"))) return unrecognized();
+      // Opt-in cap on a top-level Pi bash call's timeout (FM_PI_BASH_TIMEOUT_MAX_MS).
+      if (!nested && input) {
+        const timeoutSetting = process.env.FM_PI_BASH_TIMEOUT_MAX_MS;
+        if (timeoutSetting !== undefined && /^[1-9][0-9]*$/.test(timeoutSetting)) {
+          const maximumMs = Number(timeoutSetting);
+          if (maximumMs <= 2_147_483_647) {
+            const maximumSeconds = maximumMs / 1000;
+            if (input.timeout === undefined) input.timeout = maximumSeconds;
+            else if (typeof input.timeout === "number" && input.timeout > maximumSeconds) input.timeout = maximumSeconds;
+          }
+        }
+      }
       // Keep Pi's existing bash transport, including its empty-input behavior.
       command = String((event.input as { command?: unknown })?.command ?? "");
     } else if (event.toolName === "exec_command") {

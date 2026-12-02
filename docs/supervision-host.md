@@ -67,13 +67,13 @@ The host's header owns the output contract they read.
 
 | Primary | Arm owner | A handed-back wake reaches main as |
 |---|---|---|
-| Claude | the Stop auto-arm, `bin/fm-claude-stop-autoarm.sh`, inside its single-flight generation | the hook's exit-2 rewake (`Stop hook feedback`) |
+| Claude | the [Stop/StopFailure auto-arm](watcher-continuity.md#claude-stop-hook), `bin/fm-claude-stop-autoarm.sh`, inside its single-flight generation | the hook's exit-2 rewake (`Stop hook feedback`) |
 | Cursor | the `stop` hook park, `bin/fm-turnend-guard-cursor.sh` | the park's `watcher` follow-up |
 | OpenCode | the TUI plugin, `.opencode/plugins/fm-primary-watch-arm.js`, which restarts its own successor after each close | a `watcher` prompt through `ctx.session.prompt` |
 | omp | the watch extension, `.omp/extensions/fm-primary-omp-watch.ts`, which restarts its own successor after each close | the extension's `watcher` follow-up |
 | Grok | the model's tracked background call, rendered as `bin/fm-supervision-host.sh park` at session start | the background task's completion notification |
-| Codex | the foreground checkpoint, `bin/fm-watch-checkpoint.sh`, in the watcher's place | the checkpoint's own output |
-| Antigravity (`agy`) | the Stop-hook park, `bin/fm-turnend-guard-agy.sh` | the park's `watcher` follow-up |
+| Codex | the foreground checkpoint, `bin/fm-watch-checkpoint.sh`, or the [native Stop park](configuration.md#codex-native-stop-park-configcodex-stop-park) | checkpoint output, or the native thread queue; see [the Codex protocol](supervision-protocols/codex.md) |
+| Antigravity (`agy`) | [the Stop hook](supervision-protocols/agy.md) | the park follow-up or opt-in rewaker message |
 | Kiro | the doorbell owner, `bin/fm-primary-doorbell.sh`, which restarts its own successor park after each close | a doorbell turn whose `UserPromptSubmit` context carries the host's lines |
 
 Hook, plugin, extension, checkpoint, and doorbell owners pass their harness as the primary pin.
@@ -162,7 +162,7 @@ A captain prompt whose hook write fails is not mirrored, so the engine may judge
 
 Claude, Cursor, and Kiro have writers, proven against the real harness to record the session's dialog from its first captain prompt, so only they run the attended posture.
 Kiro's `Stop` payload carries no reply text, so its writer takes main's side from the session transcript (`bin/fm-host-mirror.sh` owns the reading).
-Codex has no writer yet: a supervising Codex main stays inside one turn across its foreground checkpoints, so a captain message typed then fires no prompt or Stop hook, and only a reader of its transcript could record it.
+Codex has no verified dialog-mirror writer yet, including on its native Stop-park path, so attended host handling remains pass-through.
 Grok and OpenCode have no writer, because their session takes the fleet lock during its first turn, so that turn's captain prompt could never be recorded.
 omp has no verified writer, because no omp was available to prove one against.
 
@@ -250,16 +250,17 @@ The helper's header owns the records, retry interval, process cleanup, and trans
 
 The first delivery remains the Stop hook's exit-2 feedback.
 A later retry does not depend on that hook or on another Stop firing.
-The detached owner writes a durable operational-input record and submits its watcher doorbell through the existing tmux submit primitive.
-It uses only the inherited pane, proves that pane's process contains the pinned session owner, and requires an idle agent with an empty composer.
+The detached owner writes a durable operational-input record and submits its watcher doorbell through the backend's existing submit primitive: the tmux pane the session inherited as `TMUX_PANE`, else the herdr pane the environment itself names through `HERDR_ENV`, `HERDR_SESSION`, and `HERDR_PANE_ID`.
+On herdr that identity comes only from the injected environment, so a remote home's `fm-remote` session hands its scripts the same path and remote homes need no extra plumbing.
+It uses only the inherited pane, proves the pinned session owner lives in that pane's foreground process tree, and requires an idle agent with an empty composer.
+On herdr the pane's registered agent and any registered session binding must also identify `claude`, and idle must hold in both the native agent state and the rendered footer, because a live Claude turn can leave the native status reading idle.
 Busy, unreadable, foreign, and partially typed panes defer delivery without changing the queued check.
 The default retry interval is five minutes, and successful submission still does not acknowledge the hand-back.
 
-Automatic retries currently reach Claude only through that verified tmux pane.
-A primary outside tmux, an unavailable pane, or a blocked composer keeps its watcher and queued work but needs another normal turn or a human message.
+Automatic retries currently reach Claude only through that verified tmux or herdr pane.
+A primary outside both, an unavailable pane, or a blocked composer keeps its watcher and queued work but needs another normal turn or a human message.
 A failed watcher restart or a terminated retry owner is not a guarantee of continued supervision.
-The portable tests prove the process hand-off and transport guards, not a real Claude session accepting the retried input.
-No new live-harness verification is claimed.
+[verification/supervision.md](verification/supervision.md#supervision-host) owns the dated live results and verification entry points for both transports.
 All other primaries and the host-off Stop path retain their existing behavior.
 
 ## Failure direction
@@ -310,6 +311,7 @@ So it never stops the owner's host or watcher or releases its leases.
 
 The host's owner retries it.
 Grok's model and Codex's checkpoint see it as a failed cycle and start the next one.
+The native Codex park reports the failure through its queue delivery and bounded retry owner.
 Before it arms, the next host does two things:
 
 - It stops, by recorded identity, whatever its predecessor left running, including the engine descendants a killed turn recorded.
@@ -348,9 +350,14 @@ When it declines such a turn, that close reaches main ahead of the boundary line
 The default path depends on main receiving that continuation.
 Acknowledged hand-back protects the boundary when the continuation is lost.
 
-### Codex checkpoint bound
+### Codex native park and checkpoint bound
 
-Codex has no asynchronous wake, so its checkpoint's own bound is the park.
+On the opted-in native Codex Stop-hook path, `FM_CODEX_MODEL_FREE_PARK=1` keeps the same watcher alive across quiet boundaries.
+The host records `quiet-boundary` in its log and resets the boundary clock without creating a downtime generation or waking the model.
+Native thread-queue delivery wakes the model only for an actionable close; user input remains immediately available.
+Engine turns retain their own timeout, and the park's next-turn failure guard remains active.
+
+On the foreground checkpoint, the checkpoint's own bound is the park.
 The checkpoint passes it as the boundary and reports the boundary as its ordinary quiet line (`checkpoint: no actionable wake within <n>s`).
 
 | Posture | Checkpoint bound |
@@ -396,6 +403,7 @@ kiro-cli 2.24.1's `chat --no-interactive` was measured on 2026-09-29 and is not 
 
 - `--safe-mode` loads none of the home's hooks, `CLAUDE.md`, skills, plugins, or MCP servers.
   So the engine can never fire the home's own Stop or SessionStart hooks.
+  A home's own rules reach the engine only through the optional `config/branch-prompt-include.md` ([configuration](configuration.md#home-branch-prompt-include-configbranch-prompt-includemd)).
 - `--bare` is unusable because it never reads claude.ai OAuth.
 - From inside the engine's shell the primary is not in the harness ancestry, so the engine can never act as the session-lock owner.
 
@@ -465,6 +473,7 @@ Each arm owner's own suite covers its host mode against a stub host.
 | `tests/fm-afk-return.test.sh` | The return's drain-owned read-cursor advance through the away window on a host home, and none on Pi. |
 | `tests/fm-supervision-host-live-e2e.test.sh` | Runs a real engine turn; opt-in because it spends tokens. |
 | `tests/fm-supervision-host-attended-live-e2e.test.sh` | Opt-in credentialed guard for repeated attended main-only hand-backs to an idle Claude primary, the successor's own close, a close that turns main-only at its turn, and a stand-in remote listener; accepts a pre-fix ref for a negative control. |
+| `tests/fm-supervision-host-herdr-live-e2e.test.sh` | Opt-in credentialed guard that a real Claude primary in an isolated herdr session loses its hand-back continuation, receives the detached retry through the inherited pane, drains, and acknowledges, with one watcher retained. |
 | `tests/fm-host-mirror-live-e2e.test.sh` | Proves the Claude and Cursor mirror writers against the real harnesses; opt-in because it spends tokens. |
 | `tests/fm-kiro-host-mirror-live-e2e.test.sh` | Proves the Kiro mirror writer against a real Kiro primary from its first prompt; opt-in because it spends tokens. |
 | `tests/fm-kiro-afk-host-live-e2e.test.sh` | Runs a whole away cycle on a real Kiro primary: the afk message writes the record with no daemon, a real engine merges a green PR on a fake forge while main stays parked, and the return archives the record; opt-in because it spends tokens. |

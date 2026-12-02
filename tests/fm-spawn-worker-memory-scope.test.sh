@@ -264,7 +264,12 @@ case "${1:-}" in
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit) printf 'zsh' > "$D/command" ;;
-        *'encode launch-brief'*) printf 'codex' > "$D/command" ;;
+        *'encode launch-brief'*)
+          printf 'codex' > "$D/command"
+          # A launch payload spans several lines (the OSC 7501 arm and disarm
+          # lines wrap it), so keep the whole last payload for the assertions.
+          printf '%s\n' "$payload" > "$D/last-launch"
+          ;;
       esac
     else
       printf '%s\n' "$payload" >> "$D/keys"
@@ -334,7 +339,7 @@ test_relaunch_gets_new_scope_and_honours_off() {
   expect_code 0 "$?" "relaunch should succeed: $out"
   gen=$(spawn_gen_of "$home" "$id")
   [ -n "$gen" ] && [ "$gen" != s1.1.1 ] || fail "relaunch should record a new spawn_gen, got '$gen'"
-  launch=$(grep 'encode launch-brief' "$dir/fake/literal" | tail -1)
+  launch=$(cat "$dir/fake/last-launch")
   assert_contains "$launch" "fm-worker-memory-scope.sh' '2G' 'fm-worker-$id-$gen.scope' -- " \
     "the relaunch should run under a new scope named for the new spawn_gen"
 
@@ -342,7 +347,7 @@ test_relaunch_gets_new_scope_and_honours_off() {
   printf 'off\n' > "$home/config/worker-memory-high"
   out=$(relaunch_once "$dir" "$home" "$id")
   expect_code 0 "$?" "relaunch with off should succeed: $out"
-  launch=$(grep 'encode launch-brief' "$dir/fake/literal" | tail -1)
+  launch=$(cat "$dir/fake/last-launch")
   assert_not_contains "$launch" "fm-worker-memory-scope.sh" "a relaunch after off must not wrap the launch"
   pass "relaunch runs the replacement in a new scope, and reads off on the next relaunch"
 }
