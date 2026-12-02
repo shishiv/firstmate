@@ -31,12 +31,12 @@ unset _FM_SESSION_LOCK_LIB_DIR
 
 # Known harness command names; extend when a new adapter is verified. omp and
 # agy are anchored exactly like pi: their process names are the bare words `omp`
-# (verified, omp 18.1.11) and `agy`, and a substring match would claim ompd or
-# comp. omp's own daemon workers share that name and are excluded by
-# fm_omp_daemon_worker below.
+# (verified, omp 18.1.11) and `agy` or `antigravity`, and a substring match would
+# claim ompd, comp, or unrelated antigravity commands.
+# omp's own daemon workers share that name and are excluded by fm_omp_daemon_worker below.
 # kiro-cli's frames are decided by fm_kiro_cli_process_matches below, the single
 # owner of that identity, before this pattern is consulted.
-FM_HARNESS_RE='claude|codex|opencode|grok|kimi|^pi$|^pi-signed$|^omp$|^agy$'
+FM_HARNESS_RE='claude|codex|opencode|grok|kimi|^pi$|^pi-signed$|^omp$|^agy$|^antigravity$'
 
 # True when full argument string $1 is one of omp's daemon worker processes
 # (`omp __omp_worker_daemon_broker`, `omp __omp_worker_mnemopi_embed`, ...):
