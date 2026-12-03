@@ -256,7 +256,7 @@ fm_primary_endpoint_failure_line() {  # <root>
 # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
 FM_PRIMARY_ENDPOINT_RING_REFUSAL=
 fm_primary_endpoint_ring_kiro() {
-  local state=$1 root=$2 home=$3 kind=$4 composer line verdict
+  local state=$1 root=$2 home=$3 kind=$4 composer line verdict out=
   FM_PRIMARY_ENDPOINT_RING_REFUSAL=away
   [ ! -e "$state/.afk" ] || return 1
   FM_PRIMARY_ENDPOINT_RING_REFUSAL=endpoint
@@ -270,10 +270,19 @@ fm_primary_endpoint_ring_kiro() {
     "$FM_PRIMARY_ENDPOINT_TARGET" '' kiro-cli 2>/dev/null) || composer=unknown
   FM_PRIMARY_ENDPOINT_RING_REFUSAL=composer-$composer
   [ "$composer" = empty ] || return 1
-  verdict=$(fm_backend_send_text_submit "$FM_PRIMARY_ENDPOINT_BACKEND" \
-    "$FM_PRIMARY_ENDPOINT_TARGET" "$line" 1 0.4 0.3 2>/dev/null) || verdict=send-failed
+  if out=$(fm_backend_send_text_submit "$FM_PRIMARY_ENDPOINT_BACKEND" \
+    "$FM_PRIMARY_ENDPOINT_TARGET" "$line" 1 0.4 0.3 2>&1); then
+    verdict=${out##*$'\n'}
+  else
+    verdict=send-failed
+  fi
+  # hc refuses a terminal blocked on its own dialog before typing anything;
+  # its adapter answers unknown with this diagnostic, so nothing was delivered.
+  case "$FM_PRIMARY_ENDPOINT_BACKEND:$out" in
+    hc:*'is blocked waiting on input'*) verdict=blocked ;;
+  esac
   FM_PRIMARY_ENDPOINT_RING_REFUSAL=send-$verdict
-  [ "$verdict" != send-failed ] || return 1
+  case "$verdict" in send-failed|blocked) return 1 ;; esac
   # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
   FM_PRIMARY_ENDPOINT_RING_REFUSAL=
 }

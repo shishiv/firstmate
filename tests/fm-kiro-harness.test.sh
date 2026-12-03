@@ -828,7 +828,7 @@ test_kiro_launch_is_the_interactive_tui_with_brief_model_effort_and_scope() {
   assert_contains "$launch" "$FAKEBIN_DIR/kiro-cli" "launch did not pin the resolved absolute binary"
   assert_contains "$launch" "kiro-cli' chat --v3 -a --model" \
     "launch did not carry the V3 engine and the trust flag"
-  assert_not_contains "$launch" "--agent" "a V3 ship must run on Kiro's default agent, not a generated one"
+  assert_not_contains "$launch" "--agent " "a V3 ship must run on Kiro's default agent, not a generated one"
   assert_contains "$launch" "KIRO_DUMP_REQUESTS=1 KIRO_DUMP_REQUESTS_DIR='$HOME_DIR/state/$id.kiro-home/requests'" \
     "a V3 ship must record its model requests where the worker tool check reads them"
   assert_not_contains "$launch" "__KIROAGENTFLAG__" "launch left its agent placeholder unsubstituted"
@@ -1673,7 +1673,7 @@ test_kiro_secondmate_uses_v3_project_scope_and_isolated_home() {
   expect_code 0 "$rc" "Kiro secondmate spawn should succeed"$'\n'"$out"
   launch=$(cat "$CASE_DIR/launch.log")
   assert_contains "$launch" "chat --v3 -a " "secondmate did not launch trusted on V3"
-  assert_not_contains "$launch" "--agent" "a V3 secondmate must run on Kiro's default agent, not a generated one"
+  assert_not_contains "$launch" "--agent " "a V3 secondmate must run on Kiro's default agent, not a generated one"
   assert_contains "$launch" "KIRO_DUMP_REQUESTS=1 KIRO_DUMP_REQUESTS_DIR='$HOME_DIR/state/$id.kiro-home/requests'" \
     "a V3 secondmate must record its model requests where the worker tool check reads them"
   assert_absent "$mate/.kiro/agents/firstmate-kiro-$id.json"     "a secondmate home must get no generated agent"

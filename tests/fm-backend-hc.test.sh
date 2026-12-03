@@ -34,7 +34,12 @@ cmd=${1:-}
 last=""
 for a in "$@"; do last=$a; done
 case "$cmd" in
+  --version) printf 'hc %s\n' "${FAKE_HC_VERSION:-0.1.14}" ;;
   server) printf '{"live":0}\n' ;;
+  connect)
+    IFS= read -r _req || true
+    printf '{"jsonrpc":"2.0","id":1,"result":{"generation":%s}}\n' "${FAKE_HC_GENERATION:-1}"
+    ;;
   ls) cat "$D/ls.json" 2>/dev/null || printf '{"terminals":[]}\n' ;;
   run) cat "$D/run.json" ;;
   get)
@@ -54,6 +59,13 @@ case "$cmd" in
     printf '{}\n'
     ;;
   read) if [ -f "$D/$last.screen" ]; then cat "$D/$last.screen"; else printf 'screen of %s\n' "$last"; fi ;;
+  send)
+    if [ -f "$D/send.exit" ]; then
+      printf '{"error":{"kind":"%s"}}\n' "$(cat "$D/send.kind" 2>/dev/null || echo blocked)" >&2
+      exit "$(cat "$D/send.exit")"
+    fi
+    cat "$D/send.json" 2>/dev/null || printf '{"started":true,"wait":{"status":"working"}}\n'
+    ;;
   *) printf '{}\n' ;;
 esac
 SH
@@ -90,9 +102,13 @@ setup_case() {  # <name> -> sets D, FB, HOMEDIR
 }
 
 # hc_shell <script>: run <script> in bash with the adapter sourced against the
-# stub. HOMETAG is exported so the script can build matching labels.
+# stub. FM_HC_BIN pins the stub so an inherited FM_HC_BIN or an installed
+# herdr-core never wins; CASE_HC_BIN overrides it for binary-resolution cases,
+# and CASE_PATH_PREFIX puts stub tools such as a platform `uname` first on PATH.
+# HOMETAG is exported so the script can build matching labels.
 hc_shell() {  # <script>
-  FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+  FAKE_HC_DIR=$D PATH="${CASE_PATH_PREFIX:+$CASE_PATH_PREFIX:}$FB:$PATH" FM_HC_BIN=${CASE_HC_BIN:-$FB/hc} \
+    FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     HC_SESSION=fmtest bash -c '
       . "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
       fm_backend_source hc || { echo "source failed" >&2; exit 90; }
@@ -123,13 +139,16 @@ FM_TEST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 test_hc_is_spawn_capable_and_its_marker_alone_never_selects_it() {
   local out
+  # HC_TERMINAL_ID alone is never a selection: it reaches every process an hc
+  # terminal starts. This env lacks the app-terminal claim defined in
+  # docs/hc-backend.md "Runtime auto-detection"; an open window is irrelevant.
   out=$(bash -c '. "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
     fm_backend_validate_spawn hc && echo spawn-ok
-    unset TMUX HERDR_ENV CMUX_WORKSPACE_ID TERM_PROGRAM REX_BLOCK __CFBundleIdentifier
-    HC_TERMINAL_ID=t7 HC_SESSION=x fm_backend_detect >/dev/null && echo detected || echo not-detected
+    unset TMUX HERDR_ENV CMUX_WORKSPACE_ID TERM_PROGRAM REX_BLOCK __CFBundleIdentifier HC_TERMINAL_SOCKET
+    HC_TERMINAL_ID=t7 HC_SESSION=x HERDR_APP_HOME="'"$TMP_ROOT"'/no-app-home" fm_backend_detect >/dev/null && echo detected || echo not-detected
     fm_backend_required_tools hc' 2>&1)
   assert_contains "$out" spawn-ok "hc must be spawn-capable"
-  assert_contains "$out" not-detected "an inherited HC_TERMINAL_ID alone must not select hc"
+  assert_contains "$out" not-detected "bare HC_TERMINAL_* markers without the launcher proof or an app signal must not select hc"
   assert_contains "$out" "hc jq treehouse" "hc needs hc, jq and treehouse"
   pass "hc: spawn-capable, with its tool set, and never selected by its marker alone"
 }
@@ -395,7 +414,7 @@ test_secondmate_spawn_lands_in_the_bridge_on_hc() {
   tag=$(FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT bash -c '. "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"; fm_backend_source hc; fm_backend_hometag')
   printf '{"address":"t9"}\n' > "$D/run.json"
   jq -n --arg t "fm-$id" --arg h "$tag" '{address: "t9", state: "live", labels: {"firstmate.task": $t, "firstmate.home": $h}, cwd: "/start"}' > "$D/t9.json"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
     FM_SPAWN_NO_GUARD=1 FM_SKIP_SECONDMATE_SYNC=1 FM_SKIP_SECONDMATE_INHERIT=1 \
     "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" "$mate" "sh -c 'sleep 60'" --secondmate --backend hc 2>&1) || rc=$?
   launch=$(grep $'\x1fsend\x1f' "$D/log" | sed -n "s/.*\. '\(\/tmp\/fm-$id+[^']*\)'.*/\1/p" | tail -1)
@@ -444,7 +463,7 @@ test_relaunch_that_adopts_a_terminal_places_it_in_its_project_space() {
   write_terminal "$D" t9 live "fm-$id" "$tag" zsh /bin/zsh
   jq --arg wt "$wt" '.labels["herdr.space"] = "fm-old" | .labels["herdr.tab"] = "old-tab" | .foreground.cwd = $wt' "$D/t9.json" > "$D/t9.tmp" \
     && mv "$D/t9.tmp" "$D/t9.json"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
     FM_SPAWN_NO_GUARD=1 "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch --harness "sh -c 'sleep 60'" 2>&1) || rc=$?
   rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
   expect_code 0 "$rc" "a relaunch that adopts an hc terminal must succeed"$'\n'"$out"
@@ -487,7 +506,7 @@ test_relaunch_that_finds_its_terminal_gone_starts_one_in_the_recorded_session() 
   jq --arg wt "$wt" '.foreground.cwd = $wt' "$D/t10.json" > "$D/t10.tmp" && mv "$D/t10.tmp" "$D/t10.json"
   verdict=$(hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-control-lib.sh"; fm_control_endpoint_absence_verdict hc fmtest:t9')
   assert_equals "$verdict" "gone	" "a terminal hc answers not-found for is proven gone"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT HC_SESSION=fmtest \
     FM_SPAWN_NO_GUARD=1 "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch --harness "sh -c 'sleep 60'" 2>&1) || rc=$?
   rm -rf "/tmp/fm-$id" "/tmp/fm-$id+"*
   expect_code 0 "$rc" "a relaunch whose hc terminal is gone must start a fresh one"$'\n'"$out"
@@ -516,6 +535,99 @@ test_naming_is_best_effort_and_never_blocks_the_task() {
   pass "hc: naming is best effort: no app, or no tab in time, still starts the task"
 }
 
+# make_platform_fakebin <dir>: a `uname` that reports FAKE_UNAME (or fails
+# when FAKE_UNAME_FAIL is set) and a `cygpath` that logs its arguments and,
+# per FAKE_CYGPATH (ok|fail|empty), prints a Windows bash path, fails, or
+# prints nothing. Prepended to PATH, it stands in for the host platform.
+make_platform_fakebin() {  # <dir> -> echoes fakebin dir
+  local pb="$1/platformbin"
+  mkdir -p "$pb"
+  cat > "$pb/uname" <<'SH'
+#!/usr/bin/env bash
+[ -z "${FAKE_UNAME_FAIL:-}" ] || exit 1
+printf '%s\n' "${FAKE_UNAME:?}"
+SH
+  cat > "$pb/cygpath" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_HC_DIR:?}/cygpath.log"
+case "${FAKE_CYGPATH:-ok}" in
+  ok) printf '%s\n' 'C:\Git\usr\bin\bash.exe' ;;
+  empty) : ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$pb/uname" "$pb/cygpath"
+  printf '%s\n' "$pb"
+}
+
+# expected_run_line <hometag> [program...]: the exact logged `hc run` call for
+# task fm-a1 in /proj, with any program appended after the labels.
+expected_run_line() {  # <hometag> [program...]
+  local tag=$1 a
+  shift
+  printf 'HC_SESSION=fmtest HC_SOCKET='
+  for a in run --bg --json --keep --no-parent --outlive-parent --no-notify --cwd /proj \
+    --label firstmate.task=fm-a1 --label "firstmate.home=$tag" \
+    --label "firstmate.home-path=$(cd "$HOMEDIR" && pwd -P)" \
+    --label "herdr.space=fm-p-proj" --label "herdr.tab=$tag-fm-a1" "$@"; do
+    printf '\x1f%s' "$a"
+  done
+  printf '\n'
+}
+
+# Workers must start in the shell fm-spawn types into: on a native-Windows bash
+# (uname MINGW*, MSYS*, CYGWIN*) hc run gets Git Bash as a login shell, while
+# every other platform keeps hc's default shell with unchanged arguments.
+test_create_task_shell_follows_the_host_platform() {
+  local tag pb os want out
+  setup_case platform
+  printf '{"address":"t9"}\n' > "$D/run.json"
+  pb=$(make_platform_fakebin "$D")
+  tag=$(hometag_of)
+  for os in MINGW64_NT-10.0-26100 MINGW32_NT-10.0 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-26100 \
+    Linux Darwin FreeBSD; do
+    : > "$D/log"
+    rm -f "$D/cygpath.log"
+    case "$os" in
+      MINGW*|MSYS*|CYGWIN*) want=$(expected_run_line "$tag" 'C:\Git\usr\bin\bash.exe' -l) ;;
+      *) want=$(expected_run_line "$tag") ;;
+    esac
+    out=$(FAKE_UNAME=$os CASE_PATH_PREFIX=$pb hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /proj')
+    assert_equals t9 "$out" "create_task on $os prints the new address"
+    assert_equals "$want" "$(grep $'\x1frun\x1f' "$D/log")" "hc run arguments on $os"
+    case "$os" in
+      MINGW*|MSYS*|CYGWIN*)
+        assert_equals "-w /usr/bin/bash" "$(cat "$D/cygpath.log")" "$os resolves Git Bash as a Windows path" ;;
+      *) [ ! -e "$D/cygpath.log" ] || fail "$os must not consult cygpath" ;;
+    esac
+  done
+  : > "$D/log"
+  out=$(FAKE_UNAME_FAIL=1 CASE_PATH_PREFIX=$pb hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /proj')
+  assert_equals t9 "$out" "create_task without a readable platform prints the new address"
+  assert_equals "$(expected_run_line "$tag")" "$(grep $'\x1frun\x1f' "$D/log")" \
+    "an unreadable platform keeps hc's default shell"
+  pass "hc: create_task starts Git Bash on native-Windows bash and the default shell elsewhere"
+}
+
+# A Windows host whose Git Bash path cannot be resolved must refuse before any
+# hc call instead of starting hc's default shell or an empty program.
+test_create_task_refuses_an_unresolved_git_bash() {
+  local pb mode err rc
+  setup_case nobash
+  printf '{"address":"t9"}\n' > "$D/run.json"
+  pb=$(make_platform_fakebin "$D")
+  for mode in fail empty; do
+    : > "$D/log"
+    rc=0
+    err=$(FAKE_UNAME=MINGW64_NT-10.0 FAKE_CYGPATH=$mode CASE_PATH_PREFIX=$pb \
+      hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /proj' 2>&1 >/dev/null) || rc=$?
+    [ "$rc" -ne 0 ] || fail "an unresolved Git Bash ($mode) must refuse"
+    assert_contains "$err" "Git Bash" "the refusal ($mode) names Git Bash"
+    assert_equals "" "$(cat "$D/log")" "an unresolved Git Bash ($mode) must not reach hc"
+  done
+  pass "hc: create_task refuses when Git Bash cannot be resolved on Windows"
+}
+
 test_control_interrupt_delivers_the_harness_keys() {
   local tag out rc=0 id=hcint1
   setup_case interrupt
@@ -524,11 +636,11 @@ test_control_interrupt_delivers_the_harness_keys() {
   mkdir -p "$HOMEDIR/state" "$HOMEDIR/data"
   printf 'window=fmtest:t2\nendpoint_task_id=%s\nworktree=%s\nproject=%s\nharness=claude\nkind=scout\nbackend=hc\nhc_session=fmtest\nhc_terminal=t2\n' \
     "$id" "$D" "$D" > "$HOMEDIR/state/$id.meta"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" FM_CONTROL_POLL=0.05 \
     "$FM_TEST_ROOT/bin/fm-control.sh" "$id" interrupt 2>&1) || rc=$?
   expect_code 0 "$rc" "interrupt on an hc task should succeed"$'\n'"$out"
-  assert_contains "$(grep $'\x1fkeys\x1f' "$D/log")" $'keys\x1f--json\x1ft2\x1fesc' "interrupt must press Escape on the recorded terminal"
+  assert_contains "$(grep $'\x1fkeys\x1f' "$D/log")" $'keys\x1f--json\x1ft2\x1f--\x1fesc' "interrupt must press Escape on the recorded terminal"
   pass "hc: fm-control interrupt delivers the harness's interrupt key"
 }
 
@@ -656,7 +768,7 @@ test_forced_secondmate_teardown_closes_its_crew_as_their_home() {
     "$mate" "$mate" "$mate" > "$HOMEDIR/state/sm.meta"
   printf 'window=fmtest:t3\nendpoint_task_id=crew\nworktree=%s\nproject=%s\nharness=claude\nkind=ship\nbackend=hc\nhc_session=fmtest\nhc_terminal=t3\n' \
     "$D/no-crew-copy" "$D/no-crew-copy" > "$mate/state/crew.meta"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     "$FM_TEST_ROOT/bin/fm-teardown.sh" sm --force 2>&1) || rc=$?
   expect_code 0 "$rc" "forced teardown of an hc secondmate must succeed"$'\n'"$out"
   [ ! -f "$D/t3.json" ] || fail "the secondmate's crew terminal must be closed"
@@ -710,7 +822,7 @@ launcher_terminal() {
 # a herdr-core started from such a pane hands to every terminal.
 in_launcher() {  # <pid> <script>
   launcher_terminal t1 "$1"
-  FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+  FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     XDG_RUNTIME_DIR=$RUNDIR HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET=$SOCK \
     TMUX='/tmp/tmux-1/default,1,0' TMUX_PANE='%3' HERDR_ENV=1 HERDR_PANE_ID='w28G:p6E' \
     bash -c '
@@ -804,37 +916,126 @@ test_control_can_prove_an_hc_agent_stopped() {
   pass "hc: the control plane accepts hc's agent state as proof for exit and relaunch"
 }
 
-test_hc_is_spawn_capable_and_its_marker_alone_never_selects_it
-test_create_task_is_independent_labeled_and_refuses_duplicates
-test_worker_opens_as_a_named_tab_in_its_projects_space
-test_workers_of_one_project_share_a_space_from_every_home_and_whatever_the_primary_answers
-test_project_space_id_is_a_valid_label_value
-test_a_reopened_project_space_is_named_again_on_every_spawn
-test_secondmate_opens_in_the_primarys_space_and_its_crew_in_their_projects
-test_place_moves_an_adopted_terminal_to_the_rule_and_then_leaves_it
-test_place_names_a_relabeled_tab_and_says_the_app_moves_it_at_its_next_start
-test_place_names_a_tab_that_is_already_in_place_in_its_space
-test_place_puts_an_adopted_secondmate_in_the_bridge
-test_place_never_touches_a_terminal_that_is_not_the_tasks_own
-test_place_that_cannot_label_warns_and_does_not_fail
-test_secondmate_spawn_lands_in_the_bridge_on_hc
-test_relaunch_that_adopts_a_terminal_places_it_in_its_project_space
-test_relaunch_that_finds_its_terminal_gone_starts_one_in_the_recorded_session
-test_naming_is_best_effort_and_never_blocks_the_task
-test_control_interrupt_delivers_the_harness_keys
-test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close
-test_invalid_session_never_reaches_hc
-test_inherited_socket_never_overrides_the_session
-test_ambient_terminal_markers_never_reach_hc
-test_agent_state_classifies_foreground_and_absence
-test_agent_state_reads_a_shell_wrappers_group
-test_kill_proves_the_terminal_is_gone
-test_kill_refuses_another_tasks_terminal
-test_forced_secondmate_teardown_closes_its_crew_as_their_home
-test_capture_and_current_path_read_the_recorded_terminal
-test_endpoint_validation_binds_hc_meta
-test_detect_needs_the_terminal_shell_among_ancestors
-test_herdr_launcher_ignores_a_pane_inherited_by_an_hc_terminal
-test_supervisor_target_names_the_hc_terminal
-test_kiro_composer_reads_unstyled_idle_as_empty
-test_control_can_prove_an_hc_agent_stopped
+test_container_ensure_gates_binary_version_and_generation() {
+  local out
+  setup_case gate
+  out=$(hc_shell 'fm_backend_hc_container_ensure')
+  assert_equals "$out" fmtest "container_ensure prints the session after every gate passes"
+  : > "$D/log"
+  FAKE_HC_VERSION=0.1.9 expect_refused hc_shell 'fm_backend_hc_container_ensure'
+  FAKE_HC_VERSION=bogus expect_refused hc_shell 'fm_backend_hc_container_ensure'
+  FAKE_HC_GENERATION=2 expect_refused hc_shell 'fm_backend_hc_container_ensure'
+  FAKE_HC_GENERATION=1 hc_shell 'fm_backend_hc_container_ensure' >/dev/null \
+    || fail "generation 1 must be accepted"
+  assert_contains "$(cat "$D/log")" $'\x1fconnect\x1f' "container_ensure must run the hello handshake"
+  pass "hc: container_ensure refuses a misnamed, old, or wrong-generation binary"
+}
+
+test_send_text_submit_confirms_through_send_wait() {
+  local tag out log
+  setup_case submit
+  tag=$(hometag_of)
+  write_terminal "$D" t1 live fm-a1 "$tag" zsh /bin/zsh
+  out=$(hc_shell 'fm_backend_hc_send_text_submit fmtest:t1 "deploy now" 3 0.4 0 fm-a1')
+  assert_equals "$out" empty "a started turn confirms the submit"
+  log=$(grep $'\x1fsend\x1f' "$D/log")
+  assert_contains "$log" $'--wait\x1f--timeout\x1f' "submit must confirm through send --wait"
+  assert_contains "$log" $'\x1f--\x1fdeploy now' "the text must arrive after the -- delimiter"
+  printf '9\n' > "$D/send.exit"
+  printf 'blocked\n' > "$D/send.kind"
+  out=$(hc_shell 'fm_backend_hc_send_text_submit fmtest:t1 "deploy now" 3 0.4 0 fm-a1' 2>&1)
+  assert_contains "$out" unknown "a blocked terminal is unknown, never forced"
+  assert_contains "$out" blocked "the refusal must name the blocked cause"
+  printf '11\n' > "$D/send.exit"
+  out=$(hc_shell 'fm_backend_hc_send_text_submit fmtest:t1 "deploy now" 3 0.4 0 fm-a1')
+  assert_equals "$out" send-failed "a finished terminal is send-failed"
+  printf '3\n' > "$D/send.exit"
+  out=$(hc_shell 'fm_backend_hc_send_text_submit fmtest:t1 "deploy now" 3 0.4 0 fm-a1')
+  assert_equals "$out" send-failed "a missing terminal is send-failed"
+  rm -f "$D/send.exit" "$D/send.kind"
+  printf '{"started":null,"wait":{"status":"idle","timed_out":true}}\n' > "$D/send.json"
+  out=$(hc_shell 'fm_backend_hc_send_text_submit fmtest:t1 "deploy now" 3 0.4 0 fm-a1')
+  assert_equals "$out" unknown "a silent program falls back to the composer screen, which cannot prove empty on a plain pane"
+  pass "hc: send_text_submit proves the turn through send --wait and never forces a blocked terminal"
+}
+
+test_send_delimiters_and_binary_socket_pins() {
+  local tag out
+  setup_case pins
+  tag=$(hometag_of)
+  write_terminal "$D" t1 live fm-a1 "$tag" zsh /bin/zsh
+  hc_shell 'fm_backend_hc_send_text_line fmtest:t1 "-rf / --force" fm-a1' \
+    || fail "send_text_line must accept flag-looking text"
+  assert_contains "$(cat "$D/log")" $'send\x1f--json\x1ft1\x1f--\x1f-rf / --force' \
+    "flag-looking text must arrive after the -- delimiter"
+  out=$(FM_HC_SOCKET=/tmp/pinned.sock hc_shell 'fm_backend_hc_cli fmtest ls'; cat "$D/log")
+  assert_contains "$out" "HC_SOCKET=/tmp/pinned.sock" "FM_HC_SOCKET must pin the socket for the call"
+  CASE_HC_BIN=/nonexistent/hc expect_refused hc_shell 'fm_backend_hc_cli fmtest ls'
+  mkdir -p "$D/pinned"
+  cp "$FB/hc" "$D/pinned/hc"
+  out=$(CASE_HC_BIN="$D/pinned/hc" hc_shell 'fm_backend_hc_bin')
+  assert_equals "$out" "$D/pinned/hc" "FM_HC_BIN must win over an hc on PATH"
+  pass "hc: send text is -- delimited, and FM_HC_BIN/FM_HC_SOCKET pin the call"
+}
+
+test_required_tool_check_uses_the_adapter_resolver() {
+  local out
+  setup_case tools
+  mkdir -p "$D/core-only" "$D/none"
+  cp "$FB/hc" "$D/core-only/herdr-core"
+  out=$(env -u FM_HC_BIN PATH="$D/core-only:/usr/bin:/bin" "$BASH" -c '
+    . "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
+    fm_backend_required_tool_available hc hc && echo core-only-ok' 2>&1)
+  assert_contains "$out" core-only-ok "a herdr-core-only install must satisfy the hc tool check"
+  out=$(FM_HC_BIN="$FB/hc" PATH="$D/none:/usr/bin:/bin" "$BASH" -c '
+    . "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
+    fm_backend_required_tool_available hc hc && echo pinned-ok' 2>&1)
+  assert_contains "$out" pinned-ok "an FM_HC_BIN-only install must satisfy the hc tool check"
+  out=$(FM_HC_BIN=/nonexistent/hc PATH="$FB:/usr/bin:/bin" "$BASH" -c '
+    . "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
+    fm_backend_required_tool_available hc hc && echo found || echo missing' 2>&1)
+  assert_contains "$out" missing "an unusable FM_HC_BIN must report hc missing even with hc on PATH"
+  pass "hc: the bootstrap tool check resolves hc exactly as the adapter does"
+}
+
+fm_test_run \
+  test_hc_is_spawn_capable_and_its_marker_alone_never_selects_it \
+  test_required_tool_check_uses_the_adapter_resolver \
+  test_create_task_is_independent_labeled_and_refuses_duplicates \
+  test_create_task_shell_follows_the_host_platform \
+  test_create_task_refuses_an_unresolved_git_bash \
+  test_worker_opens_as_a_named_tab_in_its_projects_space \
+  test_workers_of_one_project_share_a_space_from_every_home_and_whatever_the_primary_answers \
+  test_project_space_id_is_a_valid_label_value \
+  test_a_reopened_project_space_is_named_again_on_every_spawn \
+  test_secondmate_opens_in_the_primarys_space_and_its_crew_in_their_projects \
+  test_place_moves_an_adopted_terminal_to_the_rule_and_then_leaves_it \
+  test_place_names_a_relabeled_tab_and_says_the_app_moves_it_at_its_next_start \
+  test_place_names_a_tab_that_is_already_in_place_in_its_space \
+  test_place_puts_an_adopted_secondmate_in_the_bridge \
+  test_place_never_touches_a_terminal_that_is_not_the_tasks_own \
+  test_place_that_cannot_label_warns_and_does_not_fail \
+  test_secondmate_spawn_lands_in_the_bridge_on_hc \
+  test_relaunch_that_adopts_a_terminal_places_it_in_its_project_space \
+  test_relaunch_that_finds_its_terminal_gone_starts_one_in_the_recorded_session \
+  test_naming_is_best_effort_and_never_blocks_the_task \
+  test_control_interrupt_delivers_the_harness_keys \
+  test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close \
+  test_invalid_session_never_reaches_hc \
+  test_inherited_socket_never_overrides_the_session \
+  test_ambient_terminal_markers_never_reach_hc \
+  test_agent_state_classifies_foreground_and_absence \
+  test_agent_state_reads_a_shell_wrappers_group \
+  test_kill_proves_the_terminal_is_gone \
+  test_kill_refuses_another_tasks_terminal \
+  test_forced_secondmate_teardown_closes_its_crew_as_their_home \
+  test_capture_and_current_path_read_the_recorded_terminal \
+  test_endpoint_validation_binds_hc_meta \
+  test_detect_needs_the_terminal_shell_among_ancestors \
+  test_herdr_launcher_ignores_a_pane_inherited_by_an_hc_terminal \
+  test_supervisor_target_names_the_hc_terminal \
+  test_kiro_composer_reads_unstyled_idle_as_empty \
+  test_control_can_prove_an_hc_agent_stopped \
+  test_container_ensure_gates_binary_version_and_generation \
+  test_send_text_submit_confirms_through_send_wait \
+  test_send_delimiters_and_binary_socket_pins

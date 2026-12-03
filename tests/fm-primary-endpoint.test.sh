@@ -154,7 +154,14 @@ case "${1:-}" in
     printf '{"address":"t1","state":"live","pid":%s,"labels":{}}\n' "$(cat "$FM_STATE_OVERRIDE/.lock")"
     ;;
   read) cat "$FM_PRIMARY_TEST_SCREEN" ;;
-  send|keys) printf '%s %s\n' "HC_SESSION=${HC_SESSION:-}" "$*" >> "$FM_PRIMARY_TEST_SEND_LOG"; printf '{}\n' ;;
+  send|keys)
+    printf '%s %s\n' "HC_SESSION=${HC_SESSION:-}" "$*" >> "$FM_PRIMARY_TEST_SEND_LOG"
+    if [ "$1" = send ] && [ -e "$FM_PRIMARY_TEST_SEND_LOG.blocked" ]; then
+      printf '{"error":{"kind":"blocked"}}\n' >&2
+      exit 9
+    fi
+    printf '{}\n'
+    ;;
   *) printf '{}\n' ;;
 esac
 SH
@@ -172,6 +179,12 @@ SH
         exit 22
       fi
       [ ! -s "$FM_PRIMARY_TEST_SEND_LOG" ] || exit 23
+      export FM_PRIMARY_TEST_SCREEN=${FM_PRIMARY_TEST_SCREEN%/*}/idle.screen
+      : > "$FM_PRIMARY_TEST_SEND_LOG.blocked"
+      if fm_primary_endpoint_ring_kiro "$state" "$FM_ROOT_OVERRIDE" "$FM_HOME" wake; then
+        exit 24
+      fi
+      [ "$FM_PRIMARY_ENDPOINT_RING_REFUSAL" = send-blocked ] || exit 25
 FAKE_KIRO
 )
   env -u HC_SESSION -u HC_SOCKET PATH="$dir/hcbin:$FAKEBIN:$PATH" FM_HOME="$dir/home" \
@@ -185,8 +198,8 @@ FAKE_KIRO
   assert_grep 'backend=hc' "$record" "the record must name the hc backend, not the inherited tmux or Herdr pane"
   assert_grep 'target=fmtest:t1' "$record" "the record must name the hc terminal on its own session"
   sent=$(cat "$dir/send.log.wake")
-  assert_contains "$sent" 'HC_SESSION=fmtest send --json t1 : Firstmate wake waiting:' "the doorbell must be pasted and submitted into the hc terminal"
-  pass "primary endpoint: a Kiro primary in an hc terminal publishes that terminal and rings it, and a pending composer stays silent"
+  assert_contains "$sent" 'HC_SESSION=fmtest send --json t1 --wait --timeout 1 -- : Firstmate wake waiting:' "the doorbell must be pasted, submitted, and proven through hc send --wait"
+  pass "primary endpoint: a Kiro primary in an hc terminal publishes that terminal and rings it, a pending composer stays silent, and a blocked terminal is a refused ring"
 }
 test_hc_primary_publishes_and_rings_its_own_terminal
 

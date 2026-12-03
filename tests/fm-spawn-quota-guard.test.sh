@@ -105,6 +105,19 @@ ship() {  # <id> [extra args...]
   run_case_spawn "$id" "$PROJ" --mode direct-PR --yolo off "$@"
 }
 
+# Writes the task record bin/fm-dispatch-resolve.sh leaves in data/<id>/, which
+# bin/fm-spawn.sh requires while config/crew-dispatch.json is active. A clear
+# record names the selection the spawn then launches, so the quota guard runs on
+# the profile the resolver chose.
+record_dispatch() {  # <id> clear <harness> <model> | <id> <ambiguous|escalate|error|off>
+  local id=$1 status=$2
+  mkdir -p "$HOME_DIR/data/$id"
+  jq -cn --arg id "$id" --arg status "$status" --arg h "${3:-}" --arg m "${4:-}" '
+    {task: $id, status: $status,
+     profile: (if $status == "clear" then {harness: $h, model: $m, effort: null} else null end)}' \
+    > "$HOME_DIR/data/$id/dispatch-resolution.json"
+}
+
 test_exhausted_single_provider_refuses_before_anything_exists() {
   local id=quota-exhausted-q1 out rc
   new_case exhausted "$id"
@@ -165,6 +178,7 @@ test_declared_pi_provider_refuses_exhausted_opencode_go() {
   new_case pi-declared "$id"
   printf '%s\n' '{"rules":[],"default":[{"harness":"pi","model":"opencode-go/deepseek-v4.1-flash","provider":"opencode-go"}]}' \
     > "$HOME_DIR/config/crew-dispatch.json"
+  record_dispatch "$id" clear pi opencode-go/deepseek-v4.1-flash
   write_snapshot 5 "$(quota_row opencode-go known 0 exhausted_now)"
   out=$(ship "$id" --harness pi --model opencode-go/deepseek-v4.1-flash)
   rc=$?
@@ -179,6 +193,7 @@ test_undeclared_pi_provider_stays_eligible() {
   new_case pi-undeclared "$id"
   printf '%s\n' '{"rules":[],"default":[{"harness":"pi","model":"opencode-go/deepseek-v4.1-flash"}]}' \
     > "$HOME_DIR/config/crew-dispatch.json"
+  record_dispatch "$id" clear pi opencode-go/deepseek-v4.1-flash
   write_snapshot 5 "$(quota_row opencode-go known 0 exhausted_now)"
   out=$(ship "$id" --harness pi --model opencode-go/deepseek-v4.1-flash)
   rc=$?
@@ -192,11 +207,13 @@ test_schema6_pi_lane_binds_its_own_account() {
   new_case lane "$id"
   printf '%s\n' '{"rules":[],"default":[{"harness":"pi","model":"openai-codex-work/gpt-5.6","provider":"codex"},{"harness":"pi","model":"openai-codex/gpt-5.6","provider":"codex"}]}' \
     > "$HOME_DIR/config/crew-dispatch.json"
+  record_dispatch "$id" clear pi openai-codex-work/gpt-5.6
   write_snapshot 6 "$(quota_row codex known 0 exhausted_now openai-codex-work)" "$(quota_row codex known 80 through_reset default)"
   out=$(ship "$id" --harness pi --model openai-codex-work/gpt-5.6)
   rc=$?
   expect_code 1 "$rc" "the exhausted work account must refuse its own lane: $out"
   fm_test_spawn_brief "$HOME_DIR" quota-lane-q2
+  record_dispatch quota-lane-q2 clear pi openai-codex/gpt-5.6
   out=$(ship quota-lane-q2 --harness pi --model openai-codex/gpt-5.6)
   rc=$?
   expect_code 0 "$rc" "another lane must bind the healthy default row: $out"
