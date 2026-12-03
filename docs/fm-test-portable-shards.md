@@ -4,7 +4,9 @@
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
 This fork tracks no GitHub Actions workflows, so the CI runners, artifacts, and job timeouts below describe the upstream firstmate layout these lanes were sized for; the lanes themselves still run locally through `bin/fm-test-run.sh`.
 `tests/fm-test-ci-timings.tsv` holds the committed per-script CI duration hints the packer reads.
-Fork-only tests that file has no row for take their hints from `portable_fork_weight_hints` in `bin/fm-test-run.sh`, and a row in the timings file wins over a fork hint for the same script.
+Tests that file has no row for, both fork-only tests and upstream tests added after its last refresh, take their hints from `portable_fork_weight_hints` in `bin/fm-test-run.sh`, and a row in the timings file wins over a fork hint for the same script.
+The fork runs no CI, so those fork hints are local measurements: the rows added on 2026-12-03 are the slowest successful sample of the 2026-12-02 and 2026-12-03 runs on oci (Ubuntu, 2 CPU), except `tests/fm-pi-bash-timeout.test.sh`, which keeps the 1486 ms macOS measurement described below because it is slower than every oci sample.
+`tests/fm-pr-follow-live-e2e.test.sh` has no hint: it fails on a host without Pi, `pi-signed` or Claude Code, so oci has no successful sample of it.
 
 ## Verification inputs
 
@@ -97,7 +99,7 @@ The workflow uploads each partition's quiet telemetry plus its per-root lifecycl
 The packing target is a complete green run under fifteen minutes including start delay.
 One indivisible serial suite (`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`) currently measures above that target on its own; it occupies a singleton shard rather than raising the job timeout. It is one sequential fixture lifecycle, not independently invocable cases, so splitting it would re-run provision/seed/launch per file and change how the lifecycle is asserted.
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
-The layout uses nineteen serial jobs, two parallel jobs with `--jobs 2`, four lint partitions, Herdr, herdr-core, plus short checks and macOS.
+The layout uses twenty serial jobs, two parallel jobs with `--jobs 2`, four lint partitions, Herdr, herdr-core, plus short checks and macOS.
 The workflow retains per-PR supersession and keeps only the newest of close main pushes' runs, without changing the compliance workflow's event semantics.
 
 ## Local entry points

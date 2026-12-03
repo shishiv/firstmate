@@ -203,3 +203,23 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-voice-client.py`     | The laptop end of the spoken interface: capture, playback, and turn timing over SSH; audio devices unverified |
 | `fm_voice_frame.py`      | The wire format both machines share, copied to the laptop beside the client          |
 | `fm_voice_records.py`    | What a spoken answer may read, and the handover that queues real work                |
+| `fm-backlog-pruner.sh`   | Weekly pruner for this home's backlog: report, apply, and arm or disarm its timer |
+| `fm-branch-outcome-lib.sh` | Bounded reader of the causal outcome index shared by the wake drain and inactive reconciliation |
+| `fm-kiro-account-pool.sh` | Move this home's Kiro ships and scouts to a `config/kiro-account-pool` account that still has credit |
+| `fm-kiro-lib.sh`         | Own the Kiro CLI home and project-scoped `.kiro/` configuration for Firstmate sessions |
+| `fm-kiro-primary.sh`     | Launch a Firstmate primary on Kiro CLI with its engine, isolated Kiro home, hooks, and trust flags |
+| `fm-kiro-turnend-hook.sh` | Kiro CLI lifecycle-hook adapter shared by every Firstmate Kiro session                |
+| `fm-kiro-worker-background-pretool-check.sh` | Deny a Kiro worker shell command that detaches itself from its turn |
+| `fm-kirocrew.mjs`        | The one owner of Kiro Crew's wire protocol inside Firstmate                          |
+| `fm-kirocrew-run.mjs`    | The `kirocrew` harness program: one Kiro Crew chat per task, driven from a task pane  |
+| `fm-kirocrew-setup.sh`   | One-time, idempotent setup that lets a home run `kirocrew` workers on the Kiro Crew gateway |
+| `fm-oomd-slice-lib.sh`   | Decide which cgroup placement counts as exposed to systemd-oomd, for the herdr and hc startup diagnostics |
+| `fm-primary-doorbell.sh` | Own watcher arming for a doorbell primary and type its wake line after each actionable close |
+| `fm-primary-endpoint-lib.sh` | Identity-bound record of the doorbell primary's pane and the constant lines typed into it |
+| `fm-primary-launch-lib.sh` | Durable record of how this home's primary was launched, for a restart after reboot |
+| `fm-prior-sessions.sh`   | Name this home's newest primary-session transcripts across harnesses                 |
+| `fm-relay-ledger-lib.sh` | Record steers sent to a worker that still owes an open needs-decision (unclosed relays) |
+| `fm-secondmate-parked-lib.sh` | The parked state of a secondmate stopped on purpose                              |
+| `fm-worker-bash-env.sh`  | `BASH_ENV` file giving a worker's bash tool `pipefail` and first place in the memory-scope kill order |
+| `fm-worker-boot-lib.sh`  | Bring back the ships and scouts a restart left without their agent                   |
+| `fm-worker-memory-scope.sh` | Run one worker launch in its own systemd user scope with a hard memory cap, no swap, and one CPU |
