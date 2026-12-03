@@ -482,9 +482,126 @@ family_for_basename() {
       printf '%s\n' standalone
       ;;
     *)
-      printf '%s\n' unclassified
+      fork_family_for_basename "$1"
       ;;
   esac
+}
+
+# Fork-owned families, one "<basename> <family>" row per line, for tests the
+# upstream-owned case above leaves unclassified. That case always wins: a row is
+# read only from its `*)` arm, so an upstream classification of the same test
+# replaces the row without a merge conflict, and --check-coverage then refuses
+# the shadowed row (check_fork_family_rows) so the next sync deletes it. A row
+# in a family from list_concurrent_safe_families admits that test to the
+# family's recorded concurrency proof (docs/fm-test-isolation-proof.md).
+# One string rather than a heredoc, so the lookup below forks nothing on the
+# selection hot path.
+PORTABLE_FORK_FAMILY_ROWS='
+fm-assertions.test.sh pure-contract-unit
+fm-gemini-harness.test.sh pure-contract-unit
+fm-jev-mem-guard.test.sh pure-contract-unit
+fm-kiro-worker-background-pretool-check.test.sh pure-contract-unit
+fm-nm-test-contract.test.sh pure-contract-unit
+fm-pi-bash-timeout.test.sh pure-contract-unit
+fm-self-repo-role.test.sh pure-contract-unit
+fm-stat-shadowing.test.sh pure-contract-unit
+fm-test-run-fork-families.test.sh pure-contract-unit
+fm-herdr-groups.test.sh watcher-wake-lock
+fm-osc7501.test.sh watcher-wake-lock
+fm-primary-doorbell.test.sh watcher-wake-lock
+fm-primary-endpoint.test.sh watcher-wake-lock
+fm-record-export.test.sh watcher-wake-lock
+fm-unclosed-relay.test.sh watcher-wake-lock
+fm-approval-failover.test.sh secondmate
+fm-remote-delta-read.test.sh secondmate
+fm-remote-herdr-identity.test.sh secondmate
+fm-remote-job-claim-reap.test.sh secondmate
+fm-remote-job-claim-retention.test.sh secondmate
+fm-remote-job-launchagent.test.sh secondmate
+fm-remote-secondmate-omp.test.sh secondmate
+fm-runtime-pin-inheritance.test.sh secondmate
+fm-backlog-read-bound.test.sh session-bootstrap
+fm-inbox.test.sh session-bootstrap
+fm-primary-boot.test.sh session-bootstrap
+fm-session-lock-ps-denied.test.sh session-bootstrap
+fm-startup-growth-check.test.sh session-bootstrap
+fm-tasks-axi.test.sh session-bootstrap
+fm-tool-gaps.test.sh session-bootstrap
+fm-opencode-abs-cwd-rail-live-e2e.test.sh live-harness-optin
+fm-supervision-host-herdr-live-e2e.test.sh live-harness-optin
+fm-warm-compact-herdr-live-e2e.test.sh live-harness-optin
+fm-fleet-ledger.test.sh backend-dispatch
+fm-live-alert-scout.test.sh backend-dispatch
+fm-live-lab-isolation.test.sh backend-dispatch
+fm-live-lab-up-mate.test.sh backend-dispatch
+fm-live-lab.test.sh backend-dispatch
+fm-send-agy-confirm.test.sh backend-dispatch
+fm-spawn-external-review.test.sh backend-dispatch
+fm-spawn-herdr-lease.test.sh backend-dispatch
+fm-spawn-manual-pr-text.test.sh backend-dispatch
+fm-spawn-orca-worktree.test.sh backend-dispatch
+fm-task-browser-stop.test.sh backend-dispatch
+fm-task-resources-stop.test.sh backend-dispatch
+fm-git-push-guard.test.sh pr-forge
+fm-merge-authority-lib.test.sh pr-forge
+fm-record-export-remote-home.test.sh pr-forge
+fm-review-check.test.sh pr-forge
+fm-session-lock-windows-consumers.test.sh afk
+fm-warm-compact.test.sh afk
+fm-fleet-snapshot-contribution-input.test.sh snapshot-bearings
+fm-hc-lab.test.sh hc
+fm-backlog-pruner.test.sh standalone
+fm-lavish-url.test.sh standalone
+fm-stow-guard.test.sh standalone
+fm-usage-warner.test.sh standalone
+'
+
+fork_family_for_basename() {  # <tests/*.test.sh basename>
+  local rest=${PORTABLE_FORK_FAMILY_ROWS#*$'\n'"$1" }
+  if [ "$rest" = "$PORTABLE_FORK_FAMILY_ROWS" ]; then
+    printf '%s\n' unclassified
+  else
+    printf '%s\n' "${rest%%$'\n'*}"
+  fi
+}
+
+# Refuse a fork row that no longer does its job: its test is gone, its family
+# is unknown or `unclassified`, it repeats a basename, or upstream's case now
+# classifies the test itself (the row is dead, and may name another family).
+check_fork_family_rows() {
+  local name family extra upstream bad=0 seen=$'\n'
+  while read -r name family extra; do
+    [ -n "$name" ] || continue
+    if [ -n "$extra" ] || [ -z "$family" ]; then
+      log "coverage guard: fork family row '$name $family $extra' is not '<basename> <family>'"
+      bad=1
+      continue
+    fi
+    case "$seen" in
+      *$'\n'"$name"$'\n'*)
+        log "coverage guard: fork family rows name $name twice"
+        bad=1
+        ;;
+    esac
+    seen="$seen$name"$'\n'
+    if [ ! -f "tests/$name" ]; then
+      log "coverage guard: fork family row names tests/$name, which does not exist; delete the row"
+      bad=1
+    fi
+    if [ "$family" = unclassified ] || ! list_known_families | grep -qxF "$family"; then
+      log "coverage guard: fork family row for $name names '$family', which is not a known family"
+      bad=1
+    fi
+    # Upstream's own answer, with the fork lookup masked in this subshell only.
+    upstream=$(fork_family_for_basename() { printf '%s\n' unclassified; }; family_for_basename "$name")
+    if [ "$upstream" != unclassified ]; then
+      log "coverage guard: upstream now classifies $name as $upstream; delete its fork family row ($family)"
+      bad=1
+    fi
+  done <<EOF
+$PORTABLE_FORK_FAMILY_ROWS
+EOF
+  return "$bad"
 }
 
 expected_gate_skip_for_family() {
@@ -936,6 +1053,11 @@ run_coverage_guard() {
   local p1_ms p1_unhinted p2_ms p2_unhinted parallel_max_ms parallel_imbalance_ms
   local -a saved_scripts=()
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-coverage.XXXXXX")
+
+  if ! check_fork_family_rows; then
+    rm -rf "$tmp"
+    return 1
+  fi
 
   all_repo_tests | LC_ALL=C sort -u >"$tmp/all"
   list_proven_isolated | LC_ALL=C sort -u >"$tmp/proven"
