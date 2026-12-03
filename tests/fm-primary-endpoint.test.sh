@@ -133,11 +133,14 @@ test_watcher_wake_never_types_into_the_endpoint
 # Herdr 1 pane: the inherited TMUX_PANE and HERDR_* name a pane that is not this
 # session's, so the record must name the hc terminal and the ring must reach it.
 test_hc_primary_publishes_and_rings_its_own_terminal() {
-  local dir="$TMP_ROOT/hc-primary" fakehc record sent rc=0 script
-  mkdir -p "$dir/home/state" "$dir/root" "$dir/run/herdr-core" "$dir/hcbin"
+  local dir="$TMP_ROOT/hc-primary" run fakehc record sent rc=0 script
+  # AF_UNIX paths cap near 104 bytes, and a concurrent runner worker's TMPDIR is
+  # already deep, so the bound socket lives under a short /tmp dir.
+  run=$(mktemp -d /tmp/fm-pe.XXXXXX) || fail "mktemp for the socket dir failed"
+  mkdir -p "$dir/home/state" "$dir/root" "$run/herdr-core" "$dir/hcbin"
   cp -R "$ROOT/bin" "$dir/root/bin"
   printf '# Firstmate\n' > "$dir/root/AGENTS.md"
-  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/run/herdr-core/fmtest.sock" \
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$run/herdr-core/fmtest.sock" \
     || fail "could not create the fake hc socket"
   printf 'transcript\n\n› ask a question or describe a task ↵\n' > "$dir/idle.screen"
   printf 'transcript\n\n› half typed command\n' > "$dir/pending.screen"
@@ -189,10 +192,11 @@ FAKE_KIRO
 )
   env -u HC_SESSION -u HC_SOCKET PATH="$dir/hcbin:$FAKEBIN:$PATH" FM_HOME="$dir/home" \
     FM_STATE_OVERRIDE="$dir/home/state" FM_ROOT_OVERRIDE="$dir/root" \
-    XDG_RUNTIME_DIR="$dir/run" HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET="$dir/run/herdr-core/fmtest.sock" \
+    XDG_RUNTIME_DIR="$run" HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET="$run/herdr-core/fmtest.sock" \
     TMUX_PANE='primary:0' HERDR_ENV=1 HERDR_PANE_ID='w28G:p6E' \
     FM_PRIMARY_TEST_SCREEN="$dir/idle.screen" FM_PRIMARY_TEST_SEND_LOG="$dir/send.log" \
     "$FAKEBIN/kiro-cli" -c "$script" > "$dir.out" 2>&1 || rc=$?
+  rm -rf "$run"
   [ "$rc" = 0 ] || fail "hc primary scenario failed at step $rc: $(cat "$dir.out")"
   record="$dir/home/state/.primary-endpoint"
   assert_grep 'backend=hc' "$record" "the record must name the hc backend, not the inherited tmux or Herdr pane"
