@@ -703,10 +703,11 @@ portable_ci_weight_hints() {
   } | awk 'NF && !($1 in seen) { seen[$1] = 1; print }'
 }
 
-# Fork-only duration hints, one "<path> <ms>" per line, for tests the fork adds
-# that the upstream-owned timings file has no row for. A row in that file wins
-# over a row here, so an upstream refresh that measures one of these replaces
-# it without a conflict here.
+# Fork-owned duration hints, one "<path> <ms>" per line, for tests the
+# upstream-owned timings file has no row for: tests the fork adds, and upstream
+# tests newer than that file's last refresh. A row in that file wins over a row
+# here, so an upstream refresh that measures one of these replaces it without a
+# conflict here.
 portable_fork_weight_hints() {
   cat <<'EOF'
 tests/fm-herdr-task-identity-live-e2e.test.sh 55
@@ -717,14 +718,19 @@ tests/fm-worker-boot.test.sh 20000
 tests/fm-worker-memory-scope.test.sh 300
 tests/fm-worker-shell-live-e2e.test.sh 50
 tests/fm-backlog-pruner.test.sh 3306
+tests/fm-codex-account-quota.test.sh 994
 tests/fm-kiro-afk-host-live-e2e.test.sh 190
 tests/fm-kiro-agent-exit-live-e2e.test.sh 50
 tests/fm-kiro-host-mirror-live-e2e.test.sh 189
 tests/fm-kiro-primary-live-e2e.test.sh 189
 tests/fm-kiro-resume-live-e2e.test.sh 192
 tests/fm-kiro-supervision-host-live-e2e.test.sh 188
+tests/fm-kiro-worker-background-pretool-check.test.sh 901
 tests/fm-live-alert-scout.test.sh 1803
+tests/fm-merge-authority-lib.test.sh 4836
+tests/fm-pi-bash-timeout.test.sh 1486
 tests/fm-pi-notebook-live-e2e.test.sh 227
+tests/fm-pr-follow.test.sh 28520
 tests/fm-primary-doorbell.test.sh 53560
 tests/fm-primary-endpoint.test.sh 326
 tests/fm-prior-sessions.test.sh 210
@@ -733,8 +739,12 @@ tests/fm-spawn-quota-guard.test.sh 39237
 tests/fm-spawn-task-inbox.test.sh 5385
 tests/fm-task-browser-stop.test.sh 8869
 tests/fm-task-resources-stop.test.sh 10429
+tests/fm-test-run-fork-families.test.sh 4000
 tests/fm-tool-gaps.test.sh 3471
 tests/fm-unclosed-relay.test.sh 9194
+tests/fm-watch-beacon-progress.test.sh 43781
+tests/fm-watch-meta-index.test.sh 7431
+tests/fm-watch-unhandled-wake.test.sh 13315
 EOF
 }
 
