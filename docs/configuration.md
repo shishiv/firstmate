@@ -1699,6 +1699,7 @@ When the record is `ambiguous`, `escalate`, `error`, or `off`, the explicit flag
 An `fm-spawn.sh --relaunch` skips this check.
 
 The inherited-local-material contract is owned by [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md); its harness-relevant consequence is that a secondmate's own crewmates use the primary's dispatch profiles and static harness value.
+A secondmate home that keeps an empty `config/runtime-pin` keeps its own `config/crew-harness` and `config/crew-dispatch.json` instead, for a host where the primary's worker tool has no login; [`fm-config-inherit-lib.sh`](../bin/fm-config-inherit-lib.sh) owns the pin.
 Those inherited values are defaults and rules only; `fm-spawn` still permits a consciously chosen explicit runtime outside the config.
 
 `config/secondmate-harness` is not inherited because secondmates do not launch secondmates.
@@ -2005,7 +2006,7 @@ When a file is present, supported command-line launches of that runner from this
 A [Kiro account pool](#kiro-account-pool-configkiro-account-pool) takes precedence over `config/kiro-account` for Kiro ships and scouts.
 A Kiro Crew worker (`kirocrew`) runs inside the Crew gateway, which starts no `kiro-cli` from this home, so the pin does not apply to it.
 A local secondmate can override this default with its own [per-secondmate account pin](#per-secondmate-account-pins).
-T3 Code selects the account through its provider instance instead, so `backend=t3code` refuses a worker account pin before mutation; [`t3code-backend.md`](t3code-backend.md#active-limits) owns that backend limit.
+T3 Code selects the account through its provider instance in [`config/t3code-instances`](t3code-backend.md#provider-instances-and-models) instead, so `backend=t3code` refuses a worker account pin before mutation; [`t3code-backend.md`](t3code-backend.md#active-limits) owns that backend limit.
 A raw Claude launch command refuses if its leading assignments set `CLAUDE_CONFIG_DIR` or a credential that a pinned launch unsets, such as `ANTHROPIC_API_KEY`.
 The assignment would override the pin.
 A raw Kiro launch command refuses the same way if its leading assignments set `XDG_DATA_HOME`.

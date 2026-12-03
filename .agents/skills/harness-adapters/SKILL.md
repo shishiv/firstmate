@@ -34,7 +34,7 @@ Deliver lifecycle actions only through `../../../bin/fm-control.sh <task-id> int
 Never type an interrupt key or exit command through `fm-send`, where routing-marked lifecycle text becomes chat.
 Trust handling is complete only when inspection proves the target started processing its instructions; delivery success alone is not proof.
 Muse, Gemini, Devin, Command Code, Polytoken, Cortex, Kiro Crew, and Hermes are verified only for crewmate and scout work, never a secondmate or primary.
-kiro-cli is verified for all four kinds, following the primary wake protocol in `../../../../docs/supervision-protocols/kiro-cli.md`, which is model-driven (a foreground watcher checkpoint each cycle) because kiro-cli's `stop` hook cannot keep a session supervised across turns: its one honored continuation, a `{"decision":"block"}` reply, fires no further `stop`.
+kiro-cli is verified for all four kinds, following the primary wake protocol in `../../../docs/supervision-protocols/kiro-cli.md`, a doorbell owner with a foreground checkpoint fallback, because kiro-cli's `stop` hook cannot keep a session supervised across turns: its one honored continuation, a `{"decision":"block"}` reply, fires no further `stop`.
 
 ## Detection
 
