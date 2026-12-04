@@ -90,6 +90,15 @@ wait_cap() { # <needle-file-content> <cap> <seconds>: fixed string appears
   done
 }
 
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+
+# waiting_rec <task> <note> -> the idle record an open decision or blocker
+# reads as: addressed to firstmate, never a blocked record for this pane.
+waiting_rec() {
+  printf 'state=idle:app=firstmate-opencode:title=%s:msg=%s' \
+    "$(b64 "fm-$1")" "$(b64 "Waiting on firstmate: $2")"
+}
+
 wait_last_state() { # <state=X> <cap> <seconds>: the newest emitted record is X
   local want=$1 cap=$2 tries=${3:-40} i=0
   while [ "$(grep -o 'state=[a-z]*' "$cap" 2>/dev/null | tail -1)" != "$want" ]; do
@@ -155,8 +164,10 @@ t_ghostty_arms_watcher() {
 
 # --- emission / state mapping ------------------------------------------------
 
-# The durable status line drives the record: needs-decision -> blocked
-# kind=question, then done survives worker exit as the final record.
+# The durable status line drives the record: an open needs-decision or
+# blocked line reads idle, waiting on firstmate - never blocked, which would
+# ask for a person in this pane and let the terminal refuse firstmate's
+# input - then done survives worker exit as the final record.
 t_status_transitions_and_final_done() {
   local d=$TMP_ROOT/trans
   mkhome "$d"
@@ -170,9 +181,12 @@ t_status_transitions_and_final_done() {
     --parent "$holder" &
   local wpid=$!
   printf 'needs-decision [at=1]: ship it?\n' >"$d/state/t3.status"
-  wait_cap 'state=blocked:kind=question' "$d/cap" 60 \
-    || fail "transition: needs-decision did not emit blocked kind=question"
-  printf 'done [at=2]: PR https://example.test/pr/1\n' >"$d/state/t3.status"
+  wait_cap "$(waiting_rec t3 'ship it?')" "$d/cap" 60 \
+    || fail "transition: needs-decision did not read as waiting on firstmate"
+  printf 'resolved [at=2]: yes\nblocked [at=3] [key=gh]: needs a GitHub login\n' >>"$d/state/t3.status"
+  wait_cap "$(waiting_rec t3 'needs a GitHub login')" "$d/cap" 60 \
+    || fail "transition: a blocker naming a login did not read as waiting on firstmate"
+  printf 'done [at=4]: PR https://example.test/pr/1\n' >"$d/state/t3.status"
   wait_cap 'state=done' "$d/cap" 60 || fail "transition: done did not emit state=done"
   kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
   local i=0
@@ -182,11 +196,12 @@ t_status_transitions_and_final_done() {
   local tail
   tail=$(tail -c 4000 "$d/cap" | grep -o 'state=[a-z]*' | tail -1)
   assert_equals "state=done" "$tail" "final record keeps the done result"
+  assert_equals "0" "$(grep -c 'state=blocked' "$d/cap")" "transition: the bridge wrote a blocked record"
   stop_term
-  pass "status transitions: blocked->done, final record survives parent death"
+  pass "status transitions: waiting on firstmate->done, never blocked, final record survives parent death"
 }
 
-# A worker that dies mid-task leaves no working/blocked ghost: the watcher's
+# A worker that dies mid-task leaves no working ghost: the watcher's
 # final record parks the pane at idle.
 t_final_idle_after_working() {
   local d=$TMP_ROOT/park
@@ -433,7 +448,7 @@ t_unknown_activity_leaves_native_root() {
 
 # Once activity turns unknown the bridge never holds or heartbeats its last
 # record, but while that last write is still its own the durable signals keep
-# it honest: a still-open decision stays blocked without rewriting, a
+# it honest: a still-open decision stays waiting without rewriting, a
 # resolved one retires to idle exactly once, a running-turn record parks at
 # idle, and TERM still lands the final record. Known activity resumes
 # reporting.
@@ -449,13 +464,13 @@ t_unknown_activity_keeps_record_honest() {
     bash "$SCRIPT" watch --task t28 --kind ship --state "$d/state" --harness opencode \
     --parent "$holder" &
   local wpid=$!
-  wait_cap 'state=blocked:kind=question' "$d/cap" 60 || fail "unknown: no blocked record while activity was known"
+  wait_cap "$(waiting_rec t28 'ship it?')" "$d/cap" 60 || fail "unknown: no waiting record while activity was known"
   rm -f "$d/state/t28.busy-state" "$d/state/t28.busy-gen"
   sleep 3
   n=$(grep -o 'state=' "$d/cap" | wc -l | tr -d ' ')
   sleep 2
   assert_equals "$n" "$(grep -o 'state=' "$d/cap" | wc -l | tr -d ' ')" \
-    "unknown: a still-justified blocked record is never rewritten"
+    "unknown: a still-justified waiting record is never rewritten"
   : >"$d/cap"
   printf 'resolved [at=2] [key=k1]: yes\n' >>"$d/state/t28.status"
   wait_cap 'state=idle' "$d/cap" 60 || fail "unknown: the resolved decision did not retire to idle"
@@ -532,7 +547,8 @@ t_rovo_reports_through_unknown() {
   : >"$d/pane"
   wait_cap 'state=idle' "$d/cap" 60 || fail "rovo: working outlived the marker while activity read unknown"
   printf 'needs-decision [at=1] [key=k1]: pick one\n' >"$d/state/t31.status"
-  wait_cap 'state=blocked:kind=question' "$d/cap" 60 || fail "rovo: an open decision did not report while unknown"
+  wait_cap "$(printf 'state=idle:app=firstmate-rovo:title=%s:msg=%s' "$(b64 fm-t31)" "$(b64 'Waiting on firstmate: pick one')")" "$d/cap" 60 \
+    || fail "rovo: an open decision did not report while unknown"
   printf 'resolved [at=2] [key=k1]: go\ndone [at=%s]: PR https://example.test/pr/31\n' "$(date +%s)" >>"$d/state/t31.status"
   wait_cap 'state=done' "$d/cap" 60 || fail "rovo: a done stamped after the last busy read did not report while unknown"
   printf 'Rovo is thinking...\n' >"$d/pane"
@@ -552,7 +568,7 @@ t_rovo_reports_through_unknown() {
 
 # Antigravity is the same shape as Rovo - its `esc to cancel` status row is
 # the only activity source and only proves busy - so the signal fold carries
-# it through idle, blocked, and done once the marker leaves the pane.
+# it through idle and done once the marker leaves the pane.
 t_agy_reports_through_unknown() {
   local d=$TMP_ROOT/agy
   mkhome "$d"
@@ -629,7 +645,7 @@ t_initial_unknown_launch_reports() {
   wpid=$(watcher_pid "$d/state") || fail "initial unknown: no watcher armed"
   wait_cap 'state=idle:app=firstmate-opencode' "$d/cap" 60 || fail "initial unknown: no arm-time record"
   printf 'needs-decision [at=1] [key=k1]: pick one\n' >"$d/state/t34.status"
-  wait_cap 'state=blocked:kind=question' "$d/cap" 60 \
+  wait_cap "$(waiting_rec t34 'pick one')" "$d/cap" 60 \
     || fail "initial unknown: an open decision did not report"
   printf 'resolved [at=2] [key=k1]: go\ndone [at=3]: PR https://example.test/pr/34\n' >>"$d/state/t34.status"
   wait_cap 'state=done' "$d/cap" 60 || fail "initial unknown: done did not report"
@@ -1073,11 +1089,11 @@ t_turn_then_terminal_line() {
   pass "mapping: working while a turn runs, done after it, done as the final record"
 }
 
-# Contract: a standing captain hold waits on the captain even though its
-# keyed decision is closed. Observable OSC records must stay question-blocked
-# for idle and busy activity, then return to activity once the hold is superseded.
-# This rejects treating the closed decision as permission to report idle/working.
-t_captain_hold_stays_question_blocked() {
+# Contract: a standing captain hold means firstmate has taken the worker's
+# result to the captain, so nothing is left to do in this pane. Observable
+# OSC records read done for idle and busy activity, never blocked, then
+# return to activity once the hold is superseded.
+t_captain_hold_reads_done() {
   local d=$TMP_ROOT/captainhold act wpid
   mkhome "$d"
   for act in idle busy; do
@@ -1088,9 +1104,9 @@ t_captain_hold_stays_question_blocked() {
       bash "$SCRIPT" watch --task t26 --kind ship --state "$d/state" --harness opencode \
       --parent "$$" &
     wpid=$!
-    if ! wait_cap 'state=blocked:kind=question:app=firstmate-opencode' "$d/cap" 100; then
+    if ! wait_cap "state=done:app=firstmate-opencode:title=$(b64 fm-t26):msg=$(b64 'Done: captain will decide')" "$d/cap" 100; then
       kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null || true
-      fail "captain hold: $act activity did not report question-blocked"
+      fail "captain hold: $act activity did not report done"
     fi
     printf 'working: continuing\n' >>"$d/state/t26.status"
     local expected=idle
@@ -1101,7 +1117,8 @@ t_captain_hold_stays_question_blocked() {
     fi
     kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null || true
   done
-  pass "mapping: captain-held stays question-blocked until superseded"
+  assert_equals "0" "$(grep -c 'state=blocked' "$d/cap")" "captain hold: the bridge wrote a blocked record"
+  pass "mapping: captain-held reads done until superseded"
 }
 
 # A paused worker reports from its busy state like any other worker.
@@ -1209,6 +1226,6 @@ fm_test_run \
   t_grok_pane_drives_activity \
   t_turn_then_terminal_line \
   t_paused_reads_from_busy_state \
-  t_captain_hold_stays_question_blocked \
+  t_captain_hold_reads_done \
   t_retire_waits_for_slow_reporter \
   t_hc_terminal_with_inherited_herdr_markers
