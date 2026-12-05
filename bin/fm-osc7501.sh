@@ -98,7 +98,25 @@
 # 7501-aware arm writes one idle record to clear it - on every relaunch,
 # including off and native ones; panes that never armed get no write. When
 # all gates pass, that write (or a fresh one when there was nothing to
-# clear) is the new watcher's own first record.
+# clear) is the new watcher's own first record. A watcher that exits on its
+# parent's death has written its final record, so it also removes its own
+# pidfile (only while that file still names it). arm forgets other
+# terminals' pidfiles whose watcher is gone - dead, or its pid now another
+# program - once that terminal has closed (no device, or no process on it);
+# a gone watcher on a terminal still in use keeps its pidfile, so that
+# terminal's next arm still clears what it left.
+#
+# Self-reload: bash parses this script and its libraries once, so a watcher
+# started before an update would keep the old mapping for its whole life.
+# Each tick the watcher checksums this script and the libraries it sources
+# (fm-timeout-lib, fm-classify-lib, fm-busy-lib, fm-backend); when a new
+# checksum holds for two ticks in a row, it runs the new script's
+# `watch-preflight` and, on its success token, execs the new script's watch
+# in place: same pid (so the pidfile stays valid), same tty, task, and
+# parent, its busy mark carried over, and its first tick always rewrites the
+# record when this watcher owned one. A failed preflight leaves this process
+# running the code it has, and writes one <state>/.osc7501-reload-failed-*
+# marker per failed checksum instead of retrying it every tick.
 #
 # Safety: the reporter never reads terminal input or changes terminal modes.
 # Eligibility uses passive environment markers only. Every record write is
@@ -111,9 +129,13 @@
 #       --config <dir> [--target <t>] [--agent-bin <exe>]
 #                                            detect + spawn watcher; exit 0
 #   watch --task <id> --kind <k> --state <dir> --harness <h> --parent <pid>
-#       [--backend <b> --target <t>] [--owned 1]
-#                                            reporter loop; owned carries
-#                                            arm's successful write (internal)
+#       [--backend <b> --target <t>] [--owned 1|reload] [--busy-mark <n>]
+#                                            reporter loop; owned 1 carries
+#                                            arm's successful write, reload
+#                                            and busy-mark a reloading
+#                                            watcher's (internal)
+#   watch-preflight                          print osc7501-watch-ok once the
+#                                            libraries load (internal)
 #   disarm --state <dir>                     retire this terminal's watcher
 #
 # Test seams: FM_OSC7501_TTY replaces /dev/tty as the output device (a
@@ -133,6 +155,8 @@ FM_OSC7501_PROBE_SECS=${FM_OSC7501_PROBE_SECS:-3}
 FM_OSC7501_APP_MAX=32
 FM_OSC7501_CONFIG=osc7501-status
 FM_OSC7501_UNKNOWN_PREFIX=.osc7501-gate-
+FM_OSC7501_RELOAD_FAILED_PREFIX=.osc7501-reload-failed-
+FM_OSC7501_PREFLIGHT_OK=osc7501-watch-ok
 
 usage() {
   {
@@ -381,8 +405,45 @@ osc_final() {
   printf '%s' "$(osc_seq "$W_STATE" '' "$WATCH_TITLE" "$W_MSG")" >&3 2>/dev/null
 }
 
-osc_watch() { # --task --kind --state --harness [--backend] [--target] [--owned 1] --parent
-  local opt
+# osc_code_sum -> one checksum over this script and every library the
+# watcher sources once at start; a change means this process runs stale code.
+osc_code_sum() {
+  cat "$SCRIPT_DIR/fm-osc7501.sh" "$SCRIPT_DIR/fm-timeout-lib.sh" \
+    "$SCRIPT_DIR/fm-classify-lib.sh" "$SCRIPT_DIR/fm-busy-lib.sh" \
+    "$SCRIPT_DIR/fm-backend.sh" 2>/dev/null | cksum
+}
+
+# osc_reload <sum>: exec the updated script's watcher in this process once its
+# preflight proves it starts; otherwise keep running and mark <sum> failed.
+osc_reload() {
+  local script="$SCRIPT_DIR/fm-osc7501.sh" out owned='' marker
+  out=$(fm_run_timed 10 bash "$script" watch-preflight 2>/dev/null) || out=
+  if [ "$out" = "$FM_OSC7501_PREFLIGHT_OK" ]; then
+    [ -n "$last" ] && owned=reload
+    exec bash "$script" watch --task "$WATCH_TASK" --kind "$WATCH_KIND" \
+      --state "$WATCH_STATE" --harness "$WATCH_HARNESS" --backend "$WATCH_BACKEND" \
+      --target "$WATCH_TARGET" --owned "$owned" --busy-mark "$busy_mark" \
+      --parent "$WATCH_PARENT"
+  fi
+  reload_failed=$1
+  marker="$WATCH_STATE/$FM_OSC7501_RELOAD_FAILED_PREFIX${1%% *}"
+  [ -e "$marker" ] \
+    || printf 'warning: osc7501: %s did not start (preflight failed); watcher for %s keeps running its previous code\n' \
+      "$script" "$WATCH_TASK" >"$marker" 2>/dev/null || true
+}
+
+# osc_forget_self: drop this terminal's pidfile while it still names this
+# watcher; called only after the final record is written.
+osc_forget_self() {
+  local key pidfile opid=''
+  key=$(osc_tty_key) || return 0
+  pidfile="$WATCH_STATE/.osc7501watch-$key"
+  read -r opid _ <"$pidfile" 2>/dev/null || return 0
+  [ "$opid" = "$$" ] && rm -f "$pidfile"
+}
+
+osc_watch() { # --task --kind --state --harness [--backend] [--target] [--owned 1|reload] [--busy-mark] --parent
+  local opt busy_mark=0
   WATCH_TASK=
   WATCH_KIND=
   WATCH_STATE=
@@ -403,19 +464,28 @@ osc_watch() { # --task --kind --state --harness [--backend] [--target] [--owned 
       --target) WATCH_TARGET=$1 ;;
       --parent) WATCH_PARENT=$1 ;;
       --owned) WATCH_OWNED=$1 ;;
+      --busy-mark) busy_mark=$1 ;;
       *) usage ;;
     esac
     shift
   done
   task_ok "$WATCH_TASK" || exit 0
   case "$WATCH_PARENT" in '' | *[!0-9]*) exit 0 ;; esac
+  case "$busy_mark" in '' | *[!0-9]*) busy_mark=0 ;; esac
   [ -d "$WATCH_STATE" ] || exit 0
   WATCH_KIND=${WATCH_KIND:-ship}
   FM_OSC_APP="firstmate-$WATCH_HARNESS"
   FM_OSC_APP="${FM_OSC_APP:0:$FM_OSC7501_APP_MAX}"
   WATCH_TITLE="fm-$WATCH_TASK"
-  local dev=${FM_OSC7501_TTY:-/dev/tty} hb=0 hb_ticks last='' seq act busy_mark=0
-  [ "$WATCH_OWNED" = 1 ] && last=$(osc_seq idle '' "$WATCH_TITLE" '')
+  local dev=${FM_OSC7501_TTY:-/dev/tty} hb=0 hb_ticks last='' seq act
+  local code_sum sum pending_sum='' reload_failed=''
+  code_sum=$(osc_code_sum)
+  case "$WATCH_OWNED" in
+    1) last=$(osc_seq idle '' "$WATCH_TITLE" '') ;;
+    # never equal to a record, so the reloaded watcher's first tick rewrites
+    # whatever the previous code left standing
+    reload) last=reload ;;
+  esac
   exec 3>>"$dev" 2>/dev/null || exit 0
   osc_load_libs || exit 0
   trap 'osc_final; exit 0' TERM INT HUP
@@ -425,7 +495,16 @@ osc_watch() { # --task --kind --state --harness [--backend] [--target] [--owned 
   while :; do
     if ! kill -0 "$WATCH_PARENT" 2>/dev/null; then
       osc_final
+      osc_forget_self
       break
+    fi
+    sum=$(osc_code_sum)
+    if [ "$sum" = "$code_sum" ] || [ "$sum" = "$reload_failed" ]; then
+      pending_sum=
+    elif [ "$sum" = "$pending_sum" ]; then
+      osc_reload "$sum"
+    else
+      pending_sum=$sum
     fi
     if act=$(osc_activity "$WATCH_HARNESS" "$WATCH_TASK" "$WATCH_STATE" "$WATCH_BACKEND" "$WATCH_TARGET"); then
       [ "$act" = busy ] && busy_mark=$(osc_mark "$WATCH_STATE/$WATCH_TASK.status")
@@ -512,6 +591,34 @@ osc_dead_final() { # <task> <kind> <harness> <state>
   printf '%s' "$(osc_seq "$W_STATE" '' "fm-$wtask" "$W_MSG")" >>"$dev" 2>/dev/null || true
 }
 
+# osc_watcher_alive <pid>: 0 when <pid> runs this script; a dead pid, or one
+# reused by another program, is a gone watcher.
+osc_watcher_alive() {
+  case "$1" in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -q 'fm-osc7501\.sh'
+}
+
+# osc_prune <state> <own-key>: forget other terminals' pidfiles whose watcher
+# is gone once their terminal has closed - no device, or no process on it.
+# Another pane cannot be written to from here, so a gone watcher on a
+# terminal still in use keeps its pidfile for that terminal's own next arm.
+# Only tty-shaped keys qualify; an FM_OSC7501_TTY stand-in names no terminal.
+osc_prune() {
+  local f key tty opid
+  for f in "$1"/.osc7501watch-*; do
+    [ -f "$f" ] || continue
+    key=${f##*/.osc7501watch-}
+    [ "$key" = "$2" ] && continue
+    case "$key" in pts_[0-9]* | tty*) ;; *) continue ;; esac
+    opid=''
+    read -r opid _ <"$f" 2>/dev/null || true
+    osc_watcher_alive "$opid" && continue
+    tty=${key//_//}
+    [ -c "/dev/$tty" ] && [ -n "$(ps -t "$tty" -o pid= 2>/dev/null)" ] && continue
+    rm -f "$f"
+  done
+}
+
 # osc_retire <pidfile> <state>: stop the watcher it records - TERM a live
 # one, killing it when it is still busy past the grace so it can never write
 # after the next owner - and once it is confirmed gone, by whatever route,
@@ -522,9 +629,7 @@ osc_retire() {
   local opid='' wtask='' wharness='' wkind=''
   [ -f "$1" ] || return 0
   read -r opid wtask _ wharness wkind <"$1" 2>/dev/null || true
-  case "$opid" in '' | *[!0-9]*) opid='' ;; esac
-  if [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null \
-    && ps -o command= -p "$opid" 2>/dev/null | grep -q 'fm-osc7501\.sh'; then
+  if osc_watcher_alive "$opid"; then
     kill "$opid" 2>/dev/null || true
     if ! osc_gone "$opid" 50; then
       kill -KILL "$opid" 2>/dev/null || true
@@ -576,6 +681,7 @@ osc_arm() { # --task --harness --backend --kind --state --config [--target] [--a
   local key pidfile
   key=$(osc_tty_key) || exit 0
   pidfile="$state/.osc7501watch-$key"
+  osc_prune "$state" "$key"
   # a leftover pidfile marks a watcher that may have died without its final
   # write, leaving its record standing on this pane
   local had_watcher=''
@@ -623,6 +729,9 @@ case "${1:-}" in
   watch)
     shift
     osc_watch "$@" ;;
+  watch-preflight)
+    osc_load_libs || exit 1
+    printf '%s\n' "$FM_OSC7501_PREFLIGHT_OK" ;;
   disarm)
     shift
     osc_disarm "$@" ;;

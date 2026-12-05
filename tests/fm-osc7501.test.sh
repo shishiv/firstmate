@@ -1195,6 +1195,144 @@ t_hc_terminal_with_inherited_herdr_markers() {
   pass "known-aware: an hc terminal reports despite inherited HERDR markers"
 }
 
+# --- self-reload and stale pidfiles ------------------------------------------
+
+# bash parses the watcher's code once, so an update to the script must reach
+# a watcher already running: the swapped-in script takes over in the same
+# process - same pid, terminal, and task - and its first record already
+# follows the new mapping. The starting copy still maps an open decision to
+# blocked, as the code before the bridge stopped writing blocked did.
+t_script_swap_reloads_watcher() {
+  local d=$TMP_ROOT/reload holder wpid
+  mkhome "$d"
+  cp -R "$ROOT/bin" "$d/bin"
+  # shellcheck disable=SC2016 # the pattern names the script's own $note
+  sed 's/W_MSG="Waiting on firstmate: \$note"$/&; W_STATE=blocked/' "$SCRIPT" >"$d/bin/fm-osc7501.sh"
+  cmp -s "$SCRIPT" "$d/bin/fm-osc7501.sh" && fail "reload: the old-mapping copy is identical to the current script"
+  sleep 300 &
+  holder=$!
+  busy_rec "$d/state" t50 idle
+  : >"$d/cap"
+  env "${CLEAN_UNSET[@]}" FM_OSC7501_TTY="$d/cap" FM_OSC7501_INTERVAL=1 \
+    bash "$d/bin/fm-osc7501.sh" watch --task t50 --kind ship --state "$d/state" --harness opencode \
+    --parent "$holder" --owned 1 &
+  wpid=$!
+  printf 'needs-decision [at=1] [key=q1]: first question\n' >"$d/state/t50.status"
+  wait_last_state 'state=blocked' "$d/cap" 60 || fail "reload: the old copy never wrote its blocked record"
+  cp "$SCRIPT" "$d/bin/fm-osc7501.sh"
+  : >"$d/cap"
+  wait_cap "$(waiting_rec t50 'first question')" "$d/cap" 100 \
+    || fail "reload: the running watcher kept its old code after the script changed"
+  printf 'resolved [at=2] [key=q1]: yes\nneeds-decision [at=3] [key=q2]: other question\n' >>"$d/state/t50.status"
+  wait_cap "$(waiting_rec t50 'other question')" "$d/cap" 60 \
+    || fail "reload: the reloaded watcher did not report the next decision"
+  assert_equals "0" "$(grep -c 'state=blocked' "$d/cap")" "reload: a blocked record landed after the swap"
+  ps -o command= -p "$wpid" 2>/dev/null | grep -q 'fm-osc7501\.sh' \
+    || fail "reload: the watcher's pid no longer runs the reporter"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+  wait_gone "$wpid" || fail "reload: the reloaded watcher did not exit on parent death"
+  wait "$wpid" 2>/dev/null || true
+  pass "self-reload: a swapped script takes over the running watcher in place, never blocked"
+}
+
+# An update that cannot start leaves the watcher on the code it has: it tries
+# the new script once per change, leaves one marker, and keeps reporting.
+t_failed_reload_keeps_running() {
+  local d=$TMP_ROOT/badreload holder wpid i=0
+  mkhome "$d"
+  cp -R "$ROOT/bin" "$d/bin"
+  sleep 300 &
+  holder=$!
+  busy_rec "$d/state" t51 idle
+  : >"$d/cap"
+  env "${CLEAN_UNSET[@]}" FM_OSC7501_TTY="$d/cap" FM_OSC7501_INTERVAL=1 \
+    bash "$d/bin/fm-osc7501.sh" watch --task t51 --kind ship --state "$d/state" --harness opencode \
+    --parent "$holder" --owned 1 &
+  wpid=$!
+  printf 'needs-decision [at=1] [key=q1]: before the update\n' >"$d/state/t51.status"
+  wait_cap "$(waiting_rec t51 'before the update')" "$d/cap" 60 || fail "bad reload: no record before the update"
+  printf '#!/usr/bin/env bash\necho started >>%q\nexit 1\n' "$d/starts" >"$d/bin/fm-osc7501.sh"
+  while [ -z "$(ls "$d/state"/.osc7501-reload-failed-* 2>/dev/null)" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -n "$(ls "$d/state"/.osc7501-reload-failed-* 2>/dev/null)" ] || fail "bad reload: no warning marker for the failed update"
+  printf 'resolved [at=2] [key=q1]: ok\nneeds-decision [at=3] [key=q2]: after the updates\n' >>"$d/state/t51.status"
+  wait_cap "$(waiting_rec t51 'after the updates')" "$d/cap" 60 \
+    || fail "bad reload: the watcher stopped reporting after the failed update"
+  sleep 3
+  assert_equals "1" "$(grep -c started "$d/starts")" "bad reload: the broken script started exactly once"
+  assert_equals "1" "$(find "$d/state" -name '.osc7501-reload-failed-*' | wc -l | tr -d ' ')" "bad reload: one warning marker"
+  kill -0 "$wpid" 2>/dev/null || fail "bad reload: the watcher died"
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+  wait_gone "$wpid" || fail "bad reload: the watcher did not exit on parent death"
+  wait "$wpid" 2>/dev/null || true
+  pass "self-reload: an update that cannot start is tried once and the watcher keeps its code"
+}
+
+# A watcher that exits on its parent's death has written its final record,
+# so its pidfile no longer marks anything to clear and goes with it.
+t_parent_exit_forgets_pidfile() {
+  local d=$TMP_ROOT/forget parent wpid i=0
+  mkhome "$d"
+  start_term "$d"
+  busy_rec "$d/state" t52 busy
+  # shellcheck disable=SC2016
+  env "${CLEAN_UNSET[@]}" HC_TERMINAL_ID=x FM_OSC7501_TTY="$TERM_SLAVE" FM_OSC7501_INTERVAL=1 \
+    bash -c 'bash "$1" arm --task t52 --harness opencode --agent-bin opencode --backend tmux --kind ship --state "$2" --config "$3"; exec sleep 300' \
+    _ "$SCRIPT" "$d/state" "$d/config" &
+  parent=$!
+  until wpid=$(watcher_pid "$d/state"); do
+    [ "$i" -ge 50 ] && fail "forget: no watcher armed"
+    sleep 0.1; i=$((i + 1))
+  done
+  wait_cap 'state=working' "$d/cap" 60 || fail "forget: no working record"
+  kill "$parent" 2>/dev/null; wait "$parent" 2>/dev/null || true
+  wait_gone "$wpid" || fail "forget: the watcher outlived its parent"
+  assert_equals "state=idle" "$(grep -o 'state=[a-z]*' "$d/cap" | tail -1)" "forget: the final record parks at idle"
+  [ -z "$(ls "$d/state"/.osc7501watch-* 2>/dev/null)" ] || fail "forget: the exited watcher left its pidfile"
+  stop_term
+  pass "lifecycle: a watcher that exits on its parent's death removes its own pidfile"
+}
+
+# arm forgets other terminals' pidfiles whose watcher is gone - dead, or its
+# pid now another program - once that terminal has closed. A gone watcher on
+# a terminal still in use keeps its pidfile for that terminal's next arm, and
+# a stand-in key that names no terminal is never touched.
+t_arm_prunes_gone_watchers() {
+  local d=$TMP_ROOT/prune dead other live livekey armkey wpid
+  mkhome "$d"
+  (exit 0) &
+  dead=$!
+  wait "$dead" 2>/dev/null || true
+  sleep 300 &
+  other=$!
+  mkdir -p "$d/live" "$d/arm"
+  start_term "$d/live" sleep 300
+  live=$TERM_PID
+  livekey=${TERM_SLAVE#/dev/}
+  livekey=${livekey//\//_}
+  printf '%s t1 1 opencode ship\n' "$dead" >"$d/state/.osc7501watch-pts_999999"
+  printf '%s t2 1 opencode ship\n' "$other" >"$d/state/.osc7501watch-pts_999998"
+  printf '%s t3 1 opencode ship\n' "$dead" >"$d/state/.osc7501watch-$livekey"
+  printf '%s t4 1 opencode ship\n' "$dead" >"$d/state/.osc7501watch-tmp_stand-in"
+  start_term "$d/arm"
+  env "${CLEAN_UNSET[@]}" HC_TERMINAL_ID=x FM_OSC7501_TTY="$TERM_SLAVE" bash "$SCRIPT" arm \
+    --task t53 --harness opencode --agent-bin opencode --backend tmux --kind ship \
+    --state "$d/state" --config "$d/config"
+  assert_absent "$d/state/.osc7501watch-pts_999999" "prune: a dead watcher's pidfile on a closed terminal"
+  assert_absent "$d/state/.osc7501watch-pts_999998" "prune: a reused pid's pidfile on a closed terminal"
+  assert_present "$d/state/.osc7501watch-$livekey" "prune: a dead watcher's pidfile on a terminal still in use"
+  assert_present "$d/state/.osc7501watch-tmp_stand-in" "prune: a stand-in key that names no terminal"
+  kill -0 "$other" 2>/dev/null || fail "prune: arm signalled a pid that is not a watcher"
+  armkey=${TERM_SLAVE#/dev/}
+  armkey=${armkey//\//_}
+  read -r wpid _ <"$d/state/.osc7501watch-$armkey" || fail "prune: arm recorded no watcher of its own"
+  kill "$wpid" 2>/dev/null
+  wait_gone "$wpid" || true
+  kill "$other" 2>/dev/null; wait "$other" 2>/dev/null || true
+  stop_term
+  TERM_PID=$live stop_term
+  pass "lifecycle: arm forgets gone watchers on closed terminals and keeps the rest"
+}
+
 fm_test_run \
   t_unknown_terminal_preserves_input \
   t_ghostty_arms_watcher \
@@ -1228,4 +1366,8 @@ fm_test_run \
   t_paused_reads_from_busy_state \
   t_captain_hold_reads_done \
   t_retire_waits_for_slow_reporter \
-  t_hc_terminal_with_inherited_herdr_markers
+  t_hc_terminal_with_inherited_herdr_markers \
+  t_script_swap_reloads_watcher \
+  t_failed_reload_keeps_running \
+  t_parent_exit_forgets_pidfile \
+  t_arm_prunes_gone_watchers
