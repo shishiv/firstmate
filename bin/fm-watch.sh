@@ -1588,11 +1588,10 @@ EOF
   [ "$failed" -eq 0 ]
 }
 
-# Drops from a signal batch each turn end kiro_turn_limit_tick handled: the tick
-# resumed that stop or woke firstmate with a precise reason, so its bare turn
-# end is nobody's to read, in either posture. A marker matches only when its
-# newest scanned signature is one a ledger row recorded, so a later end of the
-# same worker is still classified.
+# Drops from a signal batch each turn end kiro_turn_limit_tick handled. A turn
+# end matches only when its newest scanned signature is one a ledger row
+# recorded, not by time: the resumed turn can start before its row is written,
+# and a later end of the same worker must still be classified.
 kiro_turn_limit_absorb() {  # <signal lines> -> the lines left to classify
   local sf sig f id dropped=$'\n'
   while IFS=$'\t' read -r sf sig f; do
