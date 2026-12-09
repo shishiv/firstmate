@@ -8,6 +8,8 @@
 #   - the ship's own turn ended with stopReason max_turn_requests;
 #   - the watcher resumed it exactly once through the steering inbox, the ship
 #     acknowledged that steer, and its next turn finished the chain;
+#   - the signal scan dropped the stopped turn's end, so nothing woke firstmate
+#     for the stop;
 #   - nothing else in the lab home was steered.
 # It prints how many model requests the stopped turn made and the Stop payload
 # Kiro sent for it. It submits prompts, so it spends credits and is opt-in.
@@ -235,7 +237,10 @@ STEER=$(find "$STATE/$ID.inbox/handled" -name '*.msg' -type f 2>/dev/null)
 grep -qF "stopped at Kiro's turn limit" "$STEER" || diagnose_fail "the acknowledged steer is not the turn-limit resume: $(cat "$STEER")"
 [ -z "$(find "$STATE/$ID.inbox" -maxdepth 1 -name '*.msg' -type f 2>/dev/null)" ] \
   || diagnose_fail "a steer was left unacknowledged in $STATE/$ID.inbox"
-pass "live: the watcher resumed the stopped turn once through the inbox, and the ship's next turn finished the chain ($KIRO_VERSION)"
+grep -qF "absorbed the turn end of a Kiro turn-limit stop: $STATE/$ID.turn-ended" "$STATE/.watch-triage.log" 2>/dev/null \
+  || diagnose_fail "the signal scan never dropped the stopped turn's end, so it could still wake firstmate: $(cat "$STATE/.watch-triage.log" 2>/dev/null)"
+! grep -q "turn limit" "$LAB/watch.out" || diagnose_fail "the watcher woke firstmate about the stop: $(cat "$LAB/watch.out")"
+pass "live: the watcher resumed the stopped turn once through the inbox without waking firstmate, and the ship's next turn finished the chain ($KIRO_VERSION)"
 
 printf '# Stop payloads Kiro sent:\n'
 sed 's/^/#   /' "$LAB/stop-payloads.jsonl" 2>/dev/null || true
