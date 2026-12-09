@@ -29,6 +29,8 @@
 # unsafe destination refuses rather than overwriting project-owned material.
 # Callers add the generated paths to git's per-worktree exclude and retire them
 # through fm_control_harness_wiring_paths.
+# A per-task KIRO_HOME that holds Kiro sessions is removed only through
+# fm_kiro_retire_task_home.
 #
 # Sourced by fm-spawn.sh, fm-control-lib.sh, fm-teardown.sh, and the primary
 # launcher.
@@ -147,6 +149,7 @@ fm_kiro_publish_project_copy() {  # <destination> <source>
 # The tracked lifecycle-hook adapter, resolved once from this library's own
 # directory. Every generated hook command names it by this absolute path.
 FM_KIRO_TURNEND_HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-kiro-turnend-hook.sh"
+FM_KIRO_CREDITS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-kiro-credits.sh"
 
 # shellcheck source=bin/fm-shell-quote-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-shell-quote-lib.sh"
@@ -505,15 +508,20 @@ fm_kiro_remove_v3_project_config() {  # <workspace> <task-id>
 #                                KIRO_HOME that is not this task changes nothing
 #                                (the grok/kimi guard shape).
 # The directory is rewritten fresh on every spawn, which also drops the session
-# record bin/fm-kiro-turnend-hook.sh keeps there, and bin/fm-teardown.sh retires
-# it with `rm -rf`, so no separate registry cleanup is needed
-# (bin/fm-control-lib.sh's auth path is empty for kiro-cli).
+# record bin/fm-kiro-turnend-hook.sh keeps there, so no separate registry cleanup
+# is needed (bin/fm-control-lib.sh's auth path is empty for kiro-cli). A home
+# that still holds Kiro sessions refuses; retire it first with
+# fm_kiro_retire_task_home.
 fm_kiro_build_task_home() {  # <kiro-home> <v2-agent-name-or-empty> <turn-end-path> [<workspace>]
   local home=$1 v2_agent=$2 turnend=$3 workspace=${4:-} physical auth_dir auth_file old_umask hook_command token
   [ -x "$FM_KIRO_TURNEND_HOOK" ] || {
     echo "error: kiro-cli turn-end hook missing or not executable at $FM_KIRO_TURNEND_HOOK" >&2
     return 1
   }
+  if [ -d "$home/sessions" ]; then
+    echo "error: $home still holds Kiro sessions; retire it with fm_kiro_retire_task_home before rebuilding it, so what they spent is kept" >&2
+    return 1
+  fi
   hook_command=$(fm_kiro_task_hook_command "$home") || return 1
   rm -rf "$home" || return 1
   fm_kiro_write_settings "$home" || return 1
@@ -538,6 +546,26 @@ fm_kiro_build_task_home() {  # <kiro-home> <v2-agent-name-or-empty> <turn-end-pa
   printf 'token=%s\n' "$token" > "$home/.fm-kiro-turnend" || return 1
   fm_kiro_link_user_agents "$home" || return 1
   printf '%s\n' "$token"
+}
+
+# The one way a task's KIRO_HOME (<state-dir>/<id>.kiro-home) is removed while
+# it holds Kiro sessions: what they spent is first kept in
+# <data-dir>/<id>/kiro-credits.json (bin/fm-kiro-credits.sh owns the record),
+# and the home is removed only after that succeeded. bin/fm-teardown.sh retires
+# a task's home and the homes of a forced secondmate's children here, and
+# bin/fm-spawn.sh retires a respawned or relaunched task's home here before
+# rebuilding it. A home that is already gone is a success; a record that cannot
+# be written keeps the home and returns 1.
+fm_kiro_retire_task_home() {  # <state-dir> <task-id> <data-dir>
+  local state=${1%/} id=$2 data=${3%/} home
+  fm_kiro_slug_valid "$id" || return 1
+  home="$state/$id.kiro-home"
+  [ -e "$home" ] || [ -L "$home" ] || return 0
+  if ! FM_STATE_OVERRIDE=$state FM_DATA_OVERRIDE=$data "$FM_KIRO_CREDITS" record "$id" >/dev/null; then
+    echo "error: kept $home because what its Kiro sessions spent could not be recorded in $data/$id/kiro-credits.json" >&2
+    return 1
+  fi
+  rm -rf -- "$home"
 }
 
 # fm_kiro_seed_engine <kiro-home> [<engine-source-dir>]

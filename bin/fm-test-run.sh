@@ -501,6 +501,7 @@ PORTABLE_FORK_FAMILY_ROWS='
 fm-assertions.test.sh pure-contract-unit
 fm-gemini-harness.test.sh pure-contract-unit
 fm-jev-mem-guard.test.sh pure-contract-unit
+fm-kiro-credits.test.sh pure-contract-unit
 fm-kiro-worker-background-pretool-check.test.sh pure-contract-unit
 fm-nm-test-contract.test.sh pure-contract-unit
 fm-pi-bash-timeout.test.sh pure-contract-unit
@@ -532,6 +533,7 @@ fm-tasks-axi.test.sh session-bootstrap
 fm-tool-gaps.test.sh session-bootstrap
 fm-kiro-worker-guard-live-e2e.test.sh live-harness-optin
 fm-opencode-abs-cwd-rail-live-e2e.test.sh live-harness-optin
+fm-kiro-credits-live-e2e.test.sh live-harness-optin
 fm-supervision-host-herdr-live-e2e.test.sh live-harness-optin
 fm-warm-compact-herdr-live-e2e.test.sh live-harness-optin
 fm-fleet-ledger.test.sh backend-dispatch

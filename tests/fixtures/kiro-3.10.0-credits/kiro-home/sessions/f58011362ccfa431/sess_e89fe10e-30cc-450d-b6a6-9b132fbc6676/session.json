@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_e89fe10e-30cc-450d-b6a6-9b132fbc6676",
+  "title": "Subagent · firstmate-oracle-fm-creditos-por-etapa",
+  "createdAt": "2026-12-09T10:53:34.213Z",
+  "lastModifiedAt": "2026-12-09T10:55:36.875Z",
+  "parentSessionId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+  "createdReason": "subagent",
+  "modelId": "claude-opus-5.5",
+  "effortLevel": "max",
+  "rootConversationId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+  "_meta": {
+    "kiro": {
+      "serverSession": {
+        "role": "subagent",
+        "ownerSessionId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+        "agentId": "firstmate-oracle-fm-creditos-por-etapa"
+      },
+      "modelId": "claude-opus-5.5",
+      "effortLevel": "max"
+    }
+  }
+}

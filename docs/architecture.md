@@ -279,6 +279,16 @@ Ordinary child teardown uses its own home's configuration; retiring a whole home
 [`bin/fm-teardown.sh`](../bin/fm-teardown.sh) owns publication, retirement, path safety, and retention mechanics.
 [`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and [`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`](../tests/fm-remote-secondmate-lifecycle-e2e.test.sh) cover archival and isolation across local, nested, and remote retirement.
 
+### Kiro credit records
+
+A kiro-cli task's Kiro sessions are the only record of what it spent, and they live in its per-task `KIRO_HOME`, which teardown removes and every respawn or relaunch rebuilds.
+[`fm_kiro_retire_task_home`](../bin/fm-kiro-lib.sh) is the one way that home is removed: it first merges every session into `data/<task>/kiro-credits.json` through [`bin/fm-kiro-credits.sh`](../bin/fm-kiro-credits.sh), the owner of the record's schema, and removes the home only after that succeeded.
+A relaunch onto another account therefore keeps the earlier incarnation's sessions, and teardown refuses with the home in place rather than losing them.
+`fm_kiro_build_task_home` refuses a home that still holds sessions, so no new caller can rebuild one without retiring it first.
+Forced secondmate retirement keeps a child's record under the surviving parent's `data/<secondmate>/children/<child>/`, beside its status archive.
+The record keeps each session's running totals and the task's stamped status lines, so `bin/fm-kiro-credits.sh show <task>` splits the credits by stage when it prints, one stage per status line.
+[`tests/fm-kiro-credits.test.sh`](../tests/fm-kiro-credits.test.sh) replays a recorded kiro-cli 3.10.0 task, and the opt-in [`tests/fm-kiro-credits-live-e2e.test.sh`](../tests/fm-kiro-credits-live-e2e.test.sh) proves the record against the installed kiro-cli.
+
 ### Read-only record exports
 
 The [record export reference](configuration.md#record-export-configrecord-export-root) owns the operator contract, allowlist, publication mechanics, and teardown boundary.

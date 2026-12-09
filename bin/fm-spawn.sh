@@ -744,8 +744,8 @@
 # bin/fm-kiro-turnend-hook.sh serves both the guarded turn-ended touch (gated by
 # the isolated-home pointer matching the per-KIRO_HOME registry token, with the
 # workspace pointer accepted only during migration, and the primary supervision re-arm backstop.
-# The whole state/<id>.kiro-home is retired by bin/fm-teardown.sh and rewritten on
-# every spawn.
+# The whole state/<id>.kiro-home is retired through fm_kiro_retire_task_home
+# (bin/fm-kiro-lib.sh) by bin/fm-teardown.sh and before every spawn rewrites it.
 # kiro-cli launches the INTERACTIVE steerable TUI (not --no-interactive, which
 # exits after one turn) so it can be steered and drive /no-mistakes across turns;
 # its busy state is a screen-scrape fallback like grok.
@@ -8081,6 +8081,10 @@ kiro-cli)
   KIRO_V2_AGENT_NAME=
   if [ "$KIRO_ENGINE" = v2 ]; then
     KIRO_V2_AGENT_NAME=$(fm_kiro_v2_agent_name "$ID") || exit 1
+  fi
+  if ! fm_kiro_retire_task_home "$STATE_REAL" "$ID" "$DATA"; then
+    echo "error: $ID was not launched because its earlier Kiro home could not be retired; fix the error above and launch it again" >&2
+    exit 1
   fi
   if ! KIRO_TURNEND_TOKEN=$(fm_kiro_build_task_home "$KIRO_HOME_DIR" "$KIRO_V2_AGENT_NAME" "$TURNEND" "$WT"); then
     echo "error: could not build the isolated KIRO_HOME at $KIRO_HOME_DIR" >&2

@@ -95,6 +95,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
   <id>/status.log <id>/status.<N>.log <id>/children/<child>/...  optional teardown archives; see docs/architecture.md "Task status archives"
+  <id>/kiro-credits.json  what a kiro-cli task's Kiro sessions spent, per session and per status-line stage, kept before each removal of its Kiro home (children/<child>/ for a forced secondmate's children); bin/fm-kiro-credits.sh owns the schema and prints it
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
@@ -110,7 +111,7 @@ state/               runtime records and signals; gitignored
   <id>.claude-settings.json  firstmate-owned per-task Claude settings for a secondmate (busy-state hooks plus the session keys), passed through --settings so the mate home's own .claude/settings.local.json is never edited; written by fm-spawn; removed by relaunch retirement and teardown
   <id>.devin-config.json  firstmate-owned per-task Devin config (mode 600 snapshot of the user config plus the busy-state and turn-end hooks) passed through --config so no user or project config is edited; bin/fm-devin-config.sh owns it; removed by teardown
   <id>.cortex-plugin/  firstmate-owned per-task Cortex Code plugin directory (mode 700; busy-state hooks and Herdr pane registration) passed through --plugin-dir so no user or project config is edited; bin/fm-cortex-plugin.sh owns it; removed by teardown
-  <id>.kiro-home/    firstmate-owned per-task Kiro CLI home, reached by relocating KIRO_HOME, holding the agent config whose hook scripts carry the busy-state and turn-end wiring plus the trust setting and this task's sessions, so nothing is written into the project's own .kiro/; removed whole by teardown
+  <id>.kiro-home/    firstmate-owned per-task Kiro CLI home, reached by relocating KIRO_HOME, holding the agent config whose hook scripts carry the busy-state and turn-end wiring plus the trust setting and this task's sessions, so nothing is written into the project's own .kiro/; removed whole by teardown and rebuilt by a respawn or relaunch, each time after its sessions' credits are kept in data/<id>/kiro-credits.json
   <id>.hermes-hooks/  firstmate-owned private Hermes managed-scope overlay carrying the busy-state and turn-end hooks, passed through HERMES_MANAGED_DIR so no profile SOUL or configuration is edited; bin/fm-hermes-lib.sh owns it; removed by teardown
   <id>.muse-session  muse busy-source binding (sessions root plus task worktree) written by fm-spawn; removed by teardown
   <id>.cursor-session  cursor busy-source binding (projects root, task worktree, prior conversations) written by fm-spawn; removed by teardown

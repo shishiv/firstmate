@@ -1166,7 +1166,8 @@ SH
 }
 
 # kiro_session_rows <case-dir> <id> <row-kind>...: writes one Kiro V3 history
-# for the task, one row per kind (reply or limit), a second apart in order.
+# for the task, one row per kind (reply, limit, or credit), a second apart in
+# order.
 kiro_session_rows() {
   local dir=$1 id=$2 kind n=0 f
   shift 2
@@ -1176,6 +1177,7 @@ kiro_session_rows() {
     n=$((n + 1))
     case "$kind" in
     reply) printf '{"timestamp":"2026-11-20T10:00:0%s.000Z","payload":{"type":"assistant"}}\n' "$n" ;;
+    credit) printf '{"timestamp":"2026-11-20T10:00:0%s.000Z","payload":{"type":"session_metadata","key":"creditSplit","value":{"main":12.5,"delegated":0,"auxiliary":0.25}}}\n' "$n" ;;
     limit) printf '{"timestamp":"2026-11-20T10:00:0%s.000Z","payload":{"type":"session_metadata","key":"displayError","value":{"message":"You'"'"'ve reached your monthly usage limit. Please return next month to continue building.","errorType":"UsageLimitReachedError"}}}\n' "$n" ;;
     esac
   done >> "$f"
@@ -1233,6 +1235,25 @@ test_kiro_account_pool_check_waits_when_no_account_is_left() {
   expect_code 0 "$rc" "status should succeed: $out"
   assert_contains "$out" "$dir/dev10"$'\t'"exhausted"$'\t'"$id" "status should show the worker on its exhausted account"
   pass "fm-kiro-account-pool check: a spent pool leaves the worker in place and exits 2"
+}
+
+test_kiro_account_pool_relaunch_keeps_what_the_limited_session_spent() {
+  local dir out rc id=rl-kiro-pool-credits record
+  dir=$(make_kiro_pool_case kiro-pool-credits "$id")
+  record="$dir/home/data/$id/kiro-credits.json"
+  kiro_session_rows "$dir" "$id" reply credit limit
+  printf 'working [at=1795000000]: building on the first account\n' > "$dir/home/state/$id.status"
+  out=$(run_pool "$dir" check); rc=$?
+  expect_code 0 "$rc" "the check should relaunch the limited worker: $out"
+  [ "$(meta_field "$dir" "$id" account)" = "$dir/dev11" ] || fail "the relaunched worker should move to the next pool account"
+  assert_present "$record" "the relaunch must keep what the limited session spent: $out"
+  assert_equals '"sess_1"' "$(jq '.sessions[0].session' "$record")" "the record must name the limited session"
+  assert_equals '[12.5,0,0.25]' "$(jq -c '.sessions[0].samples[-1][1:]' "$record")" \
+    "the record must keep the limited session's last running totals"
+  assert_equals '[{"at":1795000000,"line":"working [at=1795000000]: building on the first account"}]' \
+    "$(jq -c '.stages' "$record")" "the record must keep the status line the session ran under"
+  assert_absent "$dir/home/state/$id.kiro-home/sessions/ws/sess_1" "the rebuilt home must not carry the limited session"
+  pass "fm-kiro-account-pool check: a relaunch onto the next account first keeps what the limited session spent"
 }
 
 # add_listed_task <case-dir> <id> <recorded-account>: a live Claude ship
@@ -3534,6 +3555,7 @@ test_logged_out_kiro_account_pin_refuses_before_stop
 test_worker_account_pin_follows_the_relaunch
 test_kiro_account_pool_check_moves_only_the_limited_worker
 test_kiro_account_pool_check_waits_when_no_account_is_left
+test_kiro_account_pool_relaunch_keeps_what_the_limited_session_spent
 test_account_list_relaunch_reuses_the_recorded_account
 test_account_list_relaunch_moves_only_on_explicit_account
 test_account_list_relaunch_refusals_happen_before_stop

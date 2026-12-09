@@ -2320,6 +2320,46 @@ test_kiro_teardown_removes_every_artifact() {
   pass "fm-spawn+fm-teardown: a full kiro-cli cycle removes every artifact"
 }
 
+test_kiro_teardown_keeps_what_the_sessions_spent() {
+  local id rec kh rc out
+  id="kiro-credits-z14-$$"
+  rec=$(make_kiro_spawn_case credits "$id")
+  read_kiro_spawn_record "$rec"
+  run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto >/dev/null 2>&1
+  kh="$HOME_DIR/state/$id.kiro-home"
+  assert_present "$kh" "spawn must create the per-task KIRO_HOME before teardown"
+  cp -R "$ROOT/tests/fixtures/kiro-3.10.0-credits/kiro-home/sessions" "$kh/sessions"
+  cp -R "$ROOT/tests/fixtures/kiro-3.10.0-credits/kiro-home/logs" "$kh/logs"
+  cp "$ROOT/tests/fixtures/kiro-3.10.0-credits/status" "$HOME_DIR/state/$id.status"
+  mkdir -p "$HOME_DIR/data/$id/kiro-credits.json"
+  kiro_teardown() {
+    HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+      FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+      FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+      FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" FM_FAKE_TMUX_KILLED="$CASE_DIR/tmux-killed" \
+      PATH="$FAKEBIN_DIR:$BASE_PATH" \
+      "$TEARDOWN" "$id" 2>&1
+  }
+  rc=0
+  out=$(kiro_teardown) || rc=$?
+  expect_code 1 "$rc" "teardown must refuse when the credit record cannot be written"
+  assert_contains "$out" "rerun teardown" "the refusal must say how to retry"
+  assert_present "$kh/sessions" "a refused teardown must keep the Kiro sessions"
+  assert_present "$HOME_DIR/state/$id.meta" "a refused teardown must keep the task record"
+  rmdir "$HOME_DIR/data/$id/kiro-credits.json"
+  rc=0
+  out=$(kiro_teardown) || rc=$?
+  expect_code 0 "$rc" "a rerun after the cause is fixed must finish the teardown: $out"
+  assert_absent "$kh" "teardown must remove the per-task KIRO_HOME after keeping its credits"
+  assert_absent "$HOME_DIR/state/$id.meta" "teardown must remove the task record"
+  assert_equals 3 "$(jq '.sessions | length' "$HOME_DIR/data/$id/kiro-credits.json")" \
+    "teardown must keep every Kiro session of the task in its data folder"
+  assert_equals '"claude-haiku-5.5"' \
+    "$(jq '.sessions[] | select(.agent == "pstack-haiku") | .model' "$HOME_DIR/data/$id/kiro-credits.json")" \
+    "the kept record must carry each sub-agent's own model"
+  pass "fm-teardown: a kiro-cli task's Kiro credits are kept before its home goes, and an unwritable record refuses until a rerun"
+}
+
 # --- shared engine: config/kiro-engine-reflink ---------------------------------
 # Kiro extracts about 430 MB of engine into every KIRO_DATA_DIR it is given and
 # each task has its own. An opted-in home clones the ordinary login's engine into
@@ -2551,4 +2591,5 @@ test_kiro_engine_seed_is_all_or_nothing_and_needs_a_complete_source
 test_kiro_engine_seed_never_overwrites_or_removes_an_engine_already_in_the_data_directory
 test_kiro_spawn_seeds_the_engine_only_when_the_home_opts_in
 test_kiro_teardown_removes_every_artifact
+test_kiro_teardown_keeps_what_the_sessions_spent
 test_kiro_teardown_does_not_treat_the_pointer_as_unlanded_work

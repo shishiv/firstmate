@@ -55,7 +55,8 @@ The per-task home holds:
   For a PRIMARY or SECONDMATE session the same hook additionally keeps the doorbell owner running (falling back to one plain watcher re-arm when no owner can run), which acts only in primary scope (`../../../../../bin/fm-primary-scope-lib.sh`'s `fm_primary_scope_matches`) for the session that owns that home's lock, so a worker's hook stops after its task updates.
   For a ship or scout session, and each of its sub-agent sessions, its PreToolUse also runs the worker guard (`../../../../../bin/fm-worker-guard-pretool-check.sh`), which refuses a tool call that names a credential file of the task's home or a home related to it, or that kills processes broadly ([`docs/configuration.md`](../../../../../docs/configuration.md) "Worker credential files").
 
-`../../../../../bin/fm-teardown.sh` retires the whole `state/<id>.kiro-home` directory with `rm -rf` and it is rewritten fresh on relaunch, so no shared global registry cleanup is needed; `../../../../../bin/fm-control-lib.sh`'s turn-end auth path is therefore empty for kiro-cli, while its wiring paths list the isolated-home `.fm-kiro-turnend` pointer and the `state/<id>.kiro-turnend-token`.
+`../../../../../bin/fm-teardown.sh` retires the whole `state/<id>.kiro-home` directory and it is rewritten fresh on relaunch, so no shared global registry cleanup is needed; `../../../../../bin/fm-control-lib.sh`'s turn-end auth path is therefore empty for kiro-cli, while its wiring paths list the isolated-home `.fm-kiro-turnend` pointer and the `state/<id>.kiro-turnend-token`.
+Both go through `fm_kiro_retire_task_home` in `../../../../../bin/fm-kiro-lib.sh`, which keeps the sessions' credits first; `../../../../../bin/fm-kiro-credits.sh show <id>` prints them.
 
 ## Opus oracle
 
