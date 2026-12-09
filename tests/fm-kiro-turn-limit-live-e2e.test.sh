@@ -215,6 +215,7 @@ if [ -n "$EVIDENCE" ]; then
   cp "$RECORD" "$EVIDENCE/messages.jsonl"
   cp "$KH/sessions/"*/"$SHIP/session.json" "$EVIDENCE/session.json" 2>/dev/null || true
   cp "$LAB/stop-payloads.jsonl" "$LEDGER" "$EVIDENCE/" 2>/dev/null || true
+  cp "$STATE/.watch-triage.log" "$STATE/.wake-queue" "$EVIDENCE/" 2>/dev/null || true
   cp -R "$STATE/$ID.inbox" "$EVIDENCE/inbox" 2>/dev/null || true
   cp "$LAB/watch.out" "$LAB/watch.err" "$EVIDENCE/" 2>/dev/null || true
   lab_tmux capture-pane -p -S -200 -t "$SESSION:fm-$ID" > "$EVIDENCE/screen.txt" 2>/dev/null || true
