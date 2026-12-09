@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_3b32f0ef-4cb0-4186-b012-73471dbb793c",
+  "title": "New Session",
+  "agentMode": "vibe",
+  "workspacePaths": [
+    "/tmp/kiro-lab/ws"
+  ],
+  "rootPaths": [
+    "/tmp/kiro-lab/ws"
+  ],
+  "createdAt": "2026-12-09T08:31:15.900Z",
+  "lastModifiedAt": "2026-12-09T08:31:16.489Z",
+  "modelId": "claude-sonnet-5.5",
+  "modelNamedBy": {
+    "modelId": "claude-sonnet-5.5",
+    "by": "client"
+  },
+  "autopilot": true,
+  "workflowLaunch": "when-asked",
+  "effortLevel": "low",
+  "semanticReviewEnabled": true,
+  "disableAutoCompaction": false,
+  "ftaEnabled": false,
+  "workflowsEnabled": false,
+  "codeReviewEnabled": false,
+  "universalBackgroundTool": true,
+  "autoMoveToBackground": true,
+  "specPlanEnabled": false,
+  "specWorkflow": "quick",
+  "specSkipClarificationEnabled": true,
+  "memoryConfig": {
+    "mode": "disabled",
+    "reflection": false
+  },
+  "memoryConfigSource": "explicit",
+  "memoryToolProfile": "legacy",
+  "_meta": {
+    "kiro": {
+      "settings": {
+        "sessionRecap": {
+          "enabled": false
+        },
+        "workflows": {
+          "enabled": false
+        },
+        "goal": {
+          "enabled": true
+        },
+        "knowledge": {
+          "enabled": false
+        },
+        "codeIntelligence": {
+          "enabled": true
+        },
+        "thinking": {
+          "enabled": true
+        },
+        "largeToolOutputHandler": {
+          "enabled": true
+        },
+        "workflowNotifications": {
+          "enabled": false,
+          "delivery": "steer"
+        },
+        "universalBackgroundTool": {
+          "enabled": true,
+          "autoMoveToBackground": true
+        },
+        "codeReview": {
+          "enabled": false
+        },
+        "memory": {
+          "mode": "disabled",
+          "reflection": false
+        },
+        "userMemoryOptIn": {
+          "enabled": false
+        }
+      },
+      "executionTarget": {
+        "kind": "local"
+      }
+    }
+  }
+}

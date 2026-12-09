@@ -36,12 +36,14 @@
 # 2.32.0 a PreToolUse hook's exit-0 stdout, plain or as JSON, never reaches the
 # model; only the exit-2 stderr of a held call does (verified live,
 # docs/verification/runtime-backends.md), so a held call is the one in-turn
-# channel. Nothing is printed or held when no record is new. Tool calls made by
-# a sub-agent such as the oracle run under the worker's own session id, so
-# delivery waits while an invoke_sub_agent call is in flight
+# channel. Nothing is printed or held when no record is new. Through kiro-cli
+# 3.8.2 a sub-agent such as the oracle made its tool calls under the worker's
+# own session id, so delivery waits while an invoke_sub_agent call is in flight
 # (.fm-kiro-subagents/, keyed by that call's input and cleared by its
-# PostToolUse and by every prompt and turn end). An idle worker makes no tool
-# calls; its doorbell stays the typed one (bin/fm-task-inbox-lib.sh). A turn
+# PostToolUse and by every prompt and turn end); a sub-agent that runs as a
+# session of its own never gets steering (Sub-agent sessions, below). An idle
+# worker makes no tool calls; its doorbell stays the typed one
+# (bin/fm-task-inbox-lib.sh). A turn
 # that a doorbell started (.fm-kiro-doorbell-turn, written by UserPromptSubmit
 # and cleared by Stop) already points the worker at every record older than
 # that prompt, so only records that arrive later in the turn are delivered.
@@ -61,6 +63,22 @@
 # plain `kiro-cli chat --resume` after a Herdr restart, cannot be checked and
 # is stopped the same way: on kiro-cli 2.32.0 it is a new conversation without
 # the worker's history, the oracle tool, or the isolated knowledge setting.
+#
+# Sub-agent sessions: from kiro-cli 3.10.0 each invoke_sub_agent call runs as a
+# Kiro session of its own inside the worker's process. Its hooks carry its own
+# session_id, Kiro records it at
+# KIRO_HOME/sessions/<workspace-hash>/<session_id>/session.json with the session
+# that started it as parentSessionId before the sub-agent's first model
+# request, and its request records go under a directory named for its own
+# conversation, not for that session id. The worker lifecycle belongs to the
+# worker's own session, so a sub-agent session's events keep only what guards
+# the worker's process: the self-detach shell check, the progress marker, and
+# the pruning of request records. A sub-agent session takes its worker's tool
+# check verdict, because it exists only after the worker's own invoke_sub_agent
+# call passed that check. It gets no steering, no busy or idle state, no
+# turn-ended touch, no session record, and no `blocked:` line. A session whose
+# record is absent or names no parent is the worker's own and keeps every check
+# above (verified live on 3.10.0, docs/verification/runtime-backends.md).
 #
 # Task binding: the per-task KIRO_HOME (--kiro-home, else the inherited
 # KIRO_HOME) holds the isolated-home pointer whose token must match its
@@ -351,6 +369,21 @@ esac
 [ "${#HOOK_SESSION_ID}" -le 128 ] || HOOK_SESSION_ID=
 KIRO_SESSION_RECORD=${KIRO_HOME_DIR:+$KIRO_HOME_DIR/.fm-kiro-session}
 
+# Whether this event comes from a sub-agent session (Sub-agent sessions, in the
+# header): Kiro's record of this session names the session that started it.
+kiro_subagent_session() {
+  local meta parent
+  [ "$KIRO_TASK_BOUND" = 1 ] && [ -n "$HOOK_SESSION_ID" ] || return 1
+  for meta in "$KIRO_HOME_DIR"/sessions/*/"$HOOK_SESSION_ID"/session.json; do
+    [ -f "$meta" ] || continue
+    parent=$(jq -r '.parentSessionId // empty' "$meta" 2>/dev/null) || continue
+    [ -z "$parent" ] || return 0
+  done
+  return 1
+}
+KIRO_SUBAGENT=0
+! kiro_subagent_session || KIRO_SUBAGENT=1
+
 # Resolve the generation this invocation may write under, or return 1.
 KIRO_GEN=
 kiro_generation() {
@@ -370,9 +403,11 @@ kiro_generation() {
 }
 
 # Record the inherited generation's current session after fm-busy-event.sh
-# accepted an event, so a later resume of this conversation can bind to it.
+# accepted an event, so a later resume of this conversation can bind to it. A
+# sub-agent session is never the conversation a resume would reopen.
 kiro_record_session() {
   local want current tmp
+  [ "$KIRO_SUBAGENT" = 0 ] || return 0
   [ -n "${FM_KIRO_BUSY_GEN:-}" ] && [ -n "$HOOK_SESSION_ID" ] && [ -n "$KIRO_SESSION_RECORD" ] || return 0
   want="$FM_KIRO_BUSY_GEN $HOOK_SESSION_ID"
   current=
@@ -434,11 +469,12 @@ kiro_worker_tools_refuse() {  # <reason>
   exit 2
 }
 
-# The worker tool check described in the header.
+# The worker tool check described in the header. A sub-agent session takes its
+# worker's verdict (Sub-agent sessions, in the header).
 kiro_worker_tool_check() {
   local record offered missing tool
   [ "$KIRO_TASK_BOUND" = 1 ] && [ -n "$KIRO_REQUIRED_TOOLS" ] && [ -f "$KIRO_REQUIRED_TOOLS" ] || return 0
-  if kiro_session_passed; then
+  if [ "$KIRO_SUBAGENT" = 1 ] || kiro_session_passed; then
     kiro_prune_request_records
     return 0
   fi
@@ -517,6 +553,7 @@ EOF
 
 case "$EVENT_KIND" in
   user-prompt-submit)
+    [ "$KIRO_SUBAGENT" = 0 ] || exit 0
     kiro_busy_apply busy user-prompt-submit
     if [ "$KIRO_TASK_BOUND" = 1 ]; then
       kiro_subagents_clear
@@ -531,10 +568,10 @@ case "$EVENT_KIND" in
     ;;
   pre-tool-use)
     kiro_worker_tool_check
-    kiro_steer_inject
-    # A worker's own shell command, checked for self-detachment (trailing &,
-    # nohup, disown, setsid) before progress is recorded; a denied call never
-    # ran, so it carries no progress to record.
+    [ "$KIRO_SUBAGENT" = 1 ] || kiro_steer_inject
+    # A shell command of the worker or of one of its sub-agents, checked for
+    # self-detachment (trailing &, nohup, disown, setsid) before progress is
+    # recorded; a denied call never ran, so it carries no progress to record.
     printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-kiro-worker-background-pretool-check.sh" --claude >/dev/null
     [ "$?" -ne 2 ] || exit 2
     kiro_busy_progress
@@ -552,6 +589,7 @@ case "$EVENT_KIND" in
     exit 0
     ;;
   stop)
+    [ "$KIRO_SUBAGENT" = 0 ] || exit 0
     if [ "$KIRO_TASK_BOUND" = 1 ]; then
       touch "$KIRO_TASK_TURNEND" 2>/dev/null || true
       kiro_busy_apply idle stop

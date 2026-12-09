@@ -1,0 +1,69 @@
+{
+  "invocation": {
+    "agentName": null,
+    "executionId": "99967f0e-b990-49cf-9433-cc03a547f464",
+    "chatId": "1ecc273d-8247-43bf-943d-005d77a4ee38"
+  },
+  "request": {
+    "conversationState": {
+      "conversationId": "sess_3b32f0ef-4cb0-4186-b012-73471dbb793c",
+      "agentTaskType": "vibe",
+      "chatTriggerType": "MANUAL",
+      "currentMessage": {
+        "userInputMessage": {
+          "modelId": "claude-sonnet-5.5",
+          "origin": "KIRO_CLI",
+          "userInputMessageContext": {
+            "tools": [
+              {
+                "toolSpecification": {
+                  "name": "execute_bash"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "read_file"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "fs_write"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "str_replace"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "web_fetch"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "send_message"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "invoke_sub_agent"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "load_resource"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "tool_call"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

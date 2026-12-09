@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_36e2a9c6-4950-417b-8f0c-e9b9fb86c548",
+  "title": "Subagent · firstmate-oracle-lab310",
+  "agentMode": "vibe",
+  "workspacePaths": [
+    "/tmp/kiro-lab/ws"
+  ],
+  "rootPaths": [
+    "/tmp/kiro-lab/ws"
+  ],
+  "createdAt": "2026-12-09T08:31:22.208Z",
+  "lastModifiedAt": "2026-12-09T08:31:22.586Z",
+  "parentSessionId": "sess_3b32f0ef-4cb0-4186-b012-73471dbb793c",
+  "createdReason": "subagent",
+  "modelId": "claude-sonnet-5.5",
+  "workflowLaunch": "when-asked",
+  "effortLevel": "low",
+  "semanticReviewEnabled": true,
+  "disableAutoCompaction": false,
+  "ftaEnabled": false,
+  "workflowsEnabled": false,
+  "codeReviewEnabled": false,
+  "backgroundExecution": false,
+  "universalBackgroundTool": true,
+  "autoMoveToBackground": true,
+  "specPlanEnabled": false,
+  "specWorkflow": "quick",
+  "specSkipClarificationEnabled": true,
+  "memoryConfig": {
+    "mode": "disabled",
+    "reflection": false
+  },
+  "memoryConfigSource": "explicit",
+  "memoryToolProfile": "legacy",
+  "rootConversationId": "sess_3b32f0ef-4cb0-4186-b012-73471dbb793c",
+  "_meta": {
+    "kiro": {
+      "serverSession": {
+        "role": "subagent",
+        "ownerSessionId": "sess_3b32f0ef-4cb0-4186-b012-73471dbb793c",
+        "agentId": "firstmate-oracle-lab310"
+      },
+      "overrideSessionId": "sess_36e2a9c6-4950-417b-8f0c-e9b9fb86c548",
+      "createdReason": "subagent",
+      "modeId": "vibe",
+      "settings": {
+        "memory": {
+          "mode": "disabled",
+          "reflection": false
+        },
+        "backgroundExecution": {
+          "enabled": false
+        },
+        "universalBackgroundTool": {
+          "enabled": true,
+          "autoMoveToBackground": true
+        }
+      },
+      "modelId": "claude-sonnet-5.5",
+      "effortLevel": "low",
+      "shellType": "/bin/bash"
+    }
+  },
+  "status": "in_progress"
+}
