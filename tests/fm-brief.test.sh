@@ -1382,7 +1382,7 @@ test_home_brief_include_is_appended_last() {
     brief="$home/data/include-$kind/brief.md"
     # shellcheck disable=SC2016 # Literal include text.
     assert_grep 'Run `house-tool $(id)` first.' "$brief" "$kind brief did not carry the include verbatim"
-    assert_grep 'every other section of this brief takes precedence' "$brief" "$kind include section lost its precedence line"
+    assert_grep "These are this home's standing additions." "$brief" "$kind include section lost its opening ranking rule"
     last_heading=$(grep -n '^# ' "$brief" | grep -v -x '[0-9]*:# Task' | tail -n 1)
     [ "${last_heading#*:}" = '# Home brief additions' ] \
       || fail "$kind include was not the last generated section (got: $last_heading)"
@@ -1412,6 +1412,71 @@ test_home_brief_include_is_appended_last() {
   assert_contains "$out" "brief-include.md must be a readable regular file" "unusable include refusal did not name the file"
   assert_absent "$home/data/include-unusable" "an unusable include left a partial scaffold behind"
   pass "fm-brief.sh: the home brief include lands last on ship and scout, verbatim, and fails closed"
+}
+
+# A home writes its include to replace the brief's general working rules, so the
+# section's opening must rank an addition above a conflicting general rule (here
+# rule 3's browser tool) and name what an addition can never override. The old
+# one-line deferral made every home rule lose exactly where it conflicted.
+test_home_brief_include_outranks_general_rules() {
+  local home kind brief above section protected
+  home="$TMP_ROOT/include-rank-home"
+  mkdir -p "$home/config"
+  printf '%s\n' 'Never use chrome-devtools-axi, even where the standard instructions name it.' > "$home/config/brief-include.md"
+  for kind in no-mistakes direct-PR local-only scout; do
+    if [ "$kind" = scout ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "rank-$kind" some-proj --scout >/dev/null || fail "scout scaffold failed with an include"
+    else
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "rank-$kind" some-proj --mode "$kind" >/dev/null || fail "$kind scaffold failed with an include"
+    fi
+    brief="$home/data/rank-$kind/brief.md"
+    above=$(sed -n '/^# Home brief additions$/q;p' "$brief")
+    # The conflict is real: the generic rule and the home rule both reach the worker.
+    assert_contains "$above" 'chrome-devtools-axi for browser operations' \
+      "$kind brief lost the generic browser rule, so this test no longer exercises a conflict"
+    section=$(sed -n '/^# Home brief additions$/,$p' "$brief")
+    assert_contains "$section" 'Where one conflicts with a general working rule elsewhere in this brief, such as a tool choice' \
+      "$kind include section does not rank an addition above a conflicting general rule"
+    assert_contains "$section" 'follow the addition.' "$kind include section does not tell the worker to follow the addition"
+    assert_not_contains "$section" 'every other section of this brief takes precedence' \
+      "$kind include section still defers every conflict to the generic brief"
+    # shellcheck disable=SC2016 # Backticks are literal brief text, never command substitution.
+    for protected in 'any `# Task` section' 'what the Definition of done requires you to deliver' \
+      'the condition for reporting `done`' 'who answers a gate finding' 'the decision a destructive action needs' \
+      'the limits on pushing, merging, and publishing' 'the shared-infrastructure rule'; do
+      assert_contains "$section" "$protected" "$kind include section no longer protects: $protected"
+    done
+    # The sections the rule protects by name are the brief's own, present once above it.
+    [ "$(printf '%s\n' "$above" | grep -c -x '# Task')" = 1 ] \
+      || fail "$kind brief does not carry exactly one # Task section above the include"
+    [ "$(printf '%s\n' "$above" | grep -c -x '# Definition of done')" = 1 ] \
+      || fail "$kind brief does not carry exactly one # Definition of done above the include"
+  done
+  pass "fm-brief.sh: a home addition outranks a conflicting general rule but never the task, the delivery, or the safety limits"
+}
+
+# A home include may prescribe parts every final report closes with. A scout's
+# report is its deliverable, so its shape must stay in the scout's Definition of
+# done, which the include's ranking rule protects; the home format only adds.
+test_scout_report_shape_survives_a_home_report_format() {
+  local home brief dod section format_line additions_line
+  home="$TMP_ROOT/include-report-home"
+  mkdir -p "$home/config"
+  printf '%s\n' 'Your final report has four separate parts:' '1. Files written or changed.' '2. Build and lint.' > "$home/config/brief-include.md"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" report-scout some-proj --scout >/dev/null || fail "scout scaffold failed with a report-format include"
+  brief="$home/data/report-scout/brief.md"
+  [ "$(grep -c -x '# Definition of done' "$brief")" = 1 ] || fail "scout brief does not carry exactly one Definition of done"
+  dod=$(sed -n '/^# Definition of done$/,/^# /p' "$brief")
+  assert_contains "$dod" "Write your findings to \`$home/data/report-scout/report.md\`." "the scout Definition of done no longer names the report"
+  assert_contains "$dod" 'The report must stand alone: what you did, what you found, the evidence' \
+    "the scout report shape left the Definition of done, where the include's ranking rule protects it"
+  section=$(sed -n '/^# Home brief additions$/,$p' "$brief")
+  assert_contains "$section" 'An addition can add to these but never overrides them:' "the include section no longer limits an addition to adding"
+  assert_contains "$section" 'what the Definition of done requires you to deliver' "the include section no longer protects the scout report as the deliverable"
+  format_line=$(grep -n -x 'Your final report has four separate parts:' "$brief" | cut -d: -f1)
+  additions_line=$(grep -n -x '# Home brief additions' "$brief" | cut -d: -f1)
+  [ -n "$format_line" ] && [ "$format_line" -gt "$additions_line" ] || fail "the home report format is not confined to the additions section"
+  pass "fm-brief.sh: a scout keeps its Definition of done report shape when a home include prescribes report parts"
 }
 
 # --base-branch names the branch a task starts from and a ship's PR targets. It is
@@ -1846,6 +1911,8 @@ test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
+test_home_brief_include_outranks_general_rules
+test_scout_report_shape_survives_a_home_report_format
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm
