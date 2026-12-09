@@ -1056,6 +1056,90 @@ test_kiro_user_skills_are_linked_into_the_task_home() {
   pass "fm-spawn: the task KIRO_HOME links the user's skills, absent when none, rebuilt on respawn"
 }
 
+# Every path under <dir> with its type, link target, and content checksum, so a
+# write anywhere in the tree changes the listing.
+kiro_tree_snapshot() {  # <dir>
+  (
+    cd -- "$1" || exit 1
+    find . | LC_ALL=C sort | while IFS= read -r p; do
+      if [ -L "$p" ]; then printf '%s -> %s\n' "$p" "$(readlink "$p")"
+      elif [ -d "$p" ]; then printf '%s/\n' "$p"
+      else printf '%s %s\n' "$p" "$(cksum < "$p")"
+      fi
+    done
+  )
+}
+
+# kiro-cli 3.10.0 reads the user's agents from <KIRO_HOME>/agents, not
+# ~/.kiro/agents, so a worker's invoke_sub_agent found no pstack seat
+# ("Agent 'pstack-opus' not found in registry") unless the worker linked the
+# seats into its worktree.
+test_kiro_user_agents_are_linked_into_the_task_home() {
+  local id rec out rc kh ua seats before
+  id=kiro-useragents-z1
+  rec=$(make_kiro_spawn_case useragents-absent "$id")
+  read_kiro_spawn_record "$rec"
+  kh="$HOME_DIR/state/$id.kiro-home"
+  rc=0
+  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" 2>&1) || rc=$?
+  expect_code 0 "$rc" "spawn without user agents should succeed: $out"
+  assert_equals fm-turn-end.d "$(ls -A "$kh/agents")" \
+    "no user agents directory must leave only Firstmate's own registry in the task agents folder"
+
+  id=kiro-useragents-z2
+  rec=$(make_kiro_spawn_case useragents-present "$id")
+  read_kiro_spawn_record "$rec"
+  kh="$HOME_DIR/state/$id.kiro-home"
+  ua="$HOME_DIR/.kiro/agents"
+  seats="$CASE_DIR/seats"
+  mkdir -p "$ua/team" "$ua/.kirocrew-leases" "$ua/fm-turn-end.d" "$seats"
+  printf -- '---\nname: pstack-opus\nmodel: claude-opus-5.5\n---\nopus seat\n' > "$seats/pstack-opus.md"
+  printf -- '---\nname: pstack-opus\nmodel: claude-haiku-5.5\n---\nretargeted seat\n' > "$seats/other-opus.md"
+  ln -s "$seats/pstack-opus.md" "$ua/pstack-opus.md"
+  printf '{"name":"plannotator"}\n' > "$ua/plannotator.json"
+  printf -- '---\nname: reviewer\n---\nteam reviewer\n' > "$ua/team/reviewer.md"
+  printf '{"name":"lease"}\n' > "$ua/.kirocrew-leases/lease.json"
+  : > "$ua/.kirocrew.lock"
+  printf 'user file\n' > "$ua/fm-turn-end.d/keep.txt"
+  before=$(kiro_tree_snapshot "$ua")
+  rc=0
+  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" 2>&1) || rc=$?
+  expect_code 0 "$rc" "spawn with user agents should succeed: $out"
+  assert_equals "$before" "$(kiro_tree_snapshot "$ua")" "spawn must leave the user's agents folder untouched"
+  assert_equals "$(cat "$seats/pstack-opus.md")" "$(cat "$kh/agents/pstack-opus.md" 2>&1)" \
+    "the task KIRO_HOME must expose a user seat under its own name"
+  assert_equals '{"name":"plannotator"}' "$(cat "$kh/agents/plannotator.json" 2>&1)" \
+    "the task KIRO_HOME must expose a user JSON agent"
+  assert_equals "$(cat "$ua/team/reviewer.md")" "$(cat "$kh/agents/team/reviewer.md" 2>&1)" \
+    "an agent in a user subfolder must keep its path under the task agents folder"
+  assert_absent "$kh/agents/.kirocrew.lock" "a hidden user entry such as a Kiro Crew lock must not be exposed"
+  assert_absent "$kh/agents/.kirocrew-leases" "a hidden user folder must not be exposed"
+  [ -d "$kh/agents/fm-turn-end.d" ] && [ ! -L "$kh/agents/fm-turn-end.d" ] \
+    || fail "Firstmate's own turn-end registry must win over a user entry of the same name"
+  assert_present "$kh/agents/fm-turn-end.d/$(sed -n 's/^token=//p' "$kh/.fm-kiro-turnend")" \
+    "the task's registry token must be in Firstmate's own folder"
+  assert_absent "$WT_DIR/.kiro/agents/pstack-opus.md" "a worker must reach the user seats with no link in its worktree"
+
+  printf 'edited\n' >> "$seats/pstack-opus.md"
+  printf -- '---\nname: late\n---\nlate\n' > "$ua/team/late.md"
+  ln -sfn "$seats/other-opus.md" "$ua/pstack-opus.md"
+  assert_contains "$(cat "$kh/agents/pstack-opus.md")" "retargeted seat" \
+    "a user seat retargeted after spawn must show through without a respawn"
+  assert_present "$kh/agents/team/late.md" "an agent added to a user subfolder must show through without a respawn"
+  ln -sfn "$seats/pstack-opus.md" "$ua/pstack-opus.md"
+
+  printf '{"name":"late-top"}\n' > "$ua/late-top.json"
+  before=$(kiro_tree_snapshot "$ua")
+  (
+    . "$ROOT/bin/fm-kiro-lib.sh"
+    HOME="$HOME_DIR" fm_kiro_build_task_home "$kh" "" "$HOME_DIR/state/$id.turn-ended" "$WT_DIR" >/dev/null
+  ) || fail "rebuilding the task KIRO_HOME for a respawn failed"
+  assert_contains "$(cat "$kh/agents/pstack-opus.md")" "edited" "respawn must rebuild the user seat link"
+  assert_present "$kh/agents/late-top.json" "respawn must expose an agent added since the last spawn"
+  assert_equals "$before" "$(kiro_tree_snapshot "$ua")" "respawn must leave the user's agents folder untouched"
+  pass "fm-spawn: the task KIRO_HOME exposes the user's agents by name, Firstmate's own entries win, nothing lands in the worktree or the user's folder"
+}
+
 test_kiro_primary_home_links_user_skills_and_drops_a_stale_link() {
   local dir fakebin ph
   dir="$TMP_ROOT/primary-skills"; fakebin=$(fm_fakebin "$dir/fake")
@@ -2365,6 +2449,7 @@ test_kiro_trust_dialog_refuses_without_answering
 test_kiro_workspace_trust_is_preregistered_and_gate_handles_the_dialog
 test_kiro_workspace_hash_matches_the_measured_store
 test_kiro_user_skills_are_linked_into_the_task_home
+test_kiro_user_agents_are_linked_into_the_task_home
 test_kiro_primary_home_links_user_skills_and_drops_a_stale_link
 test_kiro_trust_decoy_does_not_block_the_launch
 test_kiro_predicates_require_the_complete_signals

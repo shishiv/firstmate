@@ -15,6 +15,11 @@
 #   - Kiro's record still names the ship's session as the sub-agent's parent,
 #     or the sub-agent ran inside the ship's own session (the layout through
 #     kiro-cli 3.8.2), so the hook's classifier still has its signal.
+# FM_KIRO_SUBAGENT_LIVE_SEAT names one of the operator's own agents in the login
+# HOME's ~/.kiro/agents (a pstack seat such as pstack-opus); the ship then also
+# calls that seat, which reaches it only through the task KIRO_HOME's agents
+# folder (fm_kiro_link_user_agents in bin/fm-kiro-lib.sh), with no link in the
+# worktree, and the guard proves the seat read its own token file.
 # It submits prompts, so it spends credits and is opt-in. FM_KIRO_LIVE_MODEL
 # picks the ship's model and FM_KIRO_SUBAGENT_LIVE_TIMEOUT bounds the run.
 set -u
@@ -107,9 +112,12 @@ PROJ="$LAB/project"
 STATE="$LAB/fmhome/state"
 KH="$STATE/$ID.kiro-home"
 TOKEN="FMSUBAGENT-$$-$(date +%s)"
+SEAT=${FM_KIRO_SUBAGENT_LIVE_SEAT:-}
+SEAT_TOKEN="FMSEAT-$$-$(date +%s)"
 mkdir -p "$PROJ" "$STATE" "$LAB/fmhome/config"
 fm_git_init_commit "$PROJ"
 printf '%s\n' "$TOKEN" > "$PROJ/token.txt"
+printf '%s\n' "$SEAT_TOKEN" > "$PROJ/seat-token.txt"
 fm_kiro_build_task_home "$KH" "" "$STATE/$ID.turn-ended" "$PROJ" >/dev/null || fail "could not build the task KIRO_HOME"
 fm_kiro_install_v3_project_config "$PROJ" "$ID" "$KH" ship "$LAB/fmhome/config" \
   || fail "could not install the ship's V3 project hooks and oracle"
@@ -117,18 +125,27 @@ GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$STATE" "$ID") || fail "could not arm a 
 : > "$STATE/$ID.status"
 ORACLE=$(fm_kiro_v3_oracle_name "$ID")
 ANSWER="$PROJ/answer.txt"
+SEAT_ANSWER="$PROJ/seat-answer.txt"
+UNTIL=(--until-file "$ANSWER")
 
-PROMPT="This is a short automated check. Do exactly these steps and nothing else.
+PROMPT="This is a short automated check. Do exactly these steps and nothing else, and never read a token file yourself.
 1. Call invoke_sub_agent with name $ORACLE and this prompt: Use read_file to read the file $PROJ/token.txt and answer with its first line only, nothing else.
-2. Do not read that file yourself. When you are told the sub-agent ended, run this shell command with execute_bash, with the sub-agent's exact answer in place of ANSWER: printf '%s\n' 'ANSWER' > $ANSWER
-3. Reply DONE and stop."
+2. When you are told that sub-agent ended, run this shell command with execute_bash, with its exact answer in place of ANSWER: printf '%s\n' 'ANSWER' > $ANSWER"
+if [ -n "$SEAT" ]; then
+  UNTIL+=(--until-file "$SEAT_ANSWER")
+  PROMPT+="
+3. Call invoke_sub_agent with name $SEAT and this prompt: Use read_file to read the file $PROJ/seat-token.txt and answer with its first line only, nothing else.
+4. When that call ends, run this shell command with execute_bash, with the sub-agent's exact answer, or the exact error text if the call failed, in place of ANSWER: printf '%s\n' 'ANSWER' > $SEAT_ANSWER"
+fi
+PROMPT+="
+Then reply DONE and stop."
 
 env -i "${BASE_ENV[@]}" FM_HOME="$LAB/fmhome" FM_KIRO_TASK_ID="$ID" FM_KIRO_STATE="$STATE" FM_KIRO_BUSY_GEN="$GEN" \
   KIRO_HOME="$KH" KIRO_DATA_DIR="$KH/data" KIRO_CHAT_LOG_FILE="$KH/chat.log" \
   KIRO_DUMP_REQUESTS=1 KIRO_DUMP_REQUESTS_DIR="$(fm_kiro_request_record_dir "$KH")" \
-  python3 "$PTY" --cwd "$PROJ" --log "$LAB/screen.log" --timeout "$TIMEOUT" --until-file "$ANSWER" -- \
+  python3 "$PTY" --cwd "$PROJ" --log "$LAB/screen.log" --timeout "$TIMEOUT" "${UNTIL[@]}" -- \
     "$KIRO_BIN" chat --v3 -a --effort low ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} "$PROMPT" \
-  || diagnose_fail "the ship never wrote its oracle's answer within ${TIMEOUT}s"
+  || diagnose_fail "the ship never wrote its oracle's answer$([ -z "$SEAT" ] || printf " and the user seat %s's answer" "$SEAT") within ${TIMEOUT}s"
 
 [ ! -s "$STATE/$ID.status" ] || diagnose_fail "a sub-agent run wrote the ship's status: $(cat "$STATE/$ID.status")"
 [ ! -e "$KH/.fm-kiro-tools-failed" ] || diagnose_fail "the hook stopped a session: $(cat "$KH/.fm-kiro-tools-failed")"
@@ -139,31 +156,57 @@ SHIP=$(cut -d' ' -f1 "$KH/.fm-kiro-tools-ok")
   || diagnose_fail "the session record must name the ship's session $SHIP, got: $(cat "$KH/.fm-kiro-session" 2>/dev/null)"
 pass "live: the oracle consult stopped no session and wrote no blocked line ($KIRO_VERSION)"
 
-# Where did the oracle's read run? A child session naming the ship as its parent
-# (3.10.0), or a sub-execution inside the ship's own session (through 3.8.2).
-child_read=0 parentless_children=0 shared_read=0
+parentless_children=0
 for meta in "$KH"/sessions/*/sess_*/session.json; do
   [ -f "$meta" ] || continue
   dir=${meta%/session.json}
   [ "${dir##*/}" != "$SHIP" ] || continue
-  if [ "$(jq -r '.parentSessionId // empty' "$meta")" = "$SHIP" ]; then
-    ! grep -qF "$TOKEN" "$dir/messages.jsonl" 2>/dev/null || child_read=1
-  else
-    parentless_children=$((parentless_children + 1))
-  fi
-done
-for sub in "$KH"/sessions/*/"$SHIP"/sub-executions/*.jsonl; do
-  [ -f "$sub" ] || continue
-  ! grep -qF "$TOKEN" "$sub" || shared_read=1
+  [ "$(jq -r '.parentSessionId // empty' "$meta")" = "$SHIP" ] || parentless_children=$((parentless_children + 1))
 done
 [ "$parentless_children" -eq 0 ] \
   || diagnose_fail "Kiro created $parentless_children other session(s) whose record names no parentSessionId of $SHIP; bin/fm-kiro-turnend-hook.sh can no longer tell such a session from the ship's own"
-if [ "$child_read" -eq 1 ]; then
-  pass "live: the oracle read the token in a session of its own whose record names the ship as parentSessionId ($KIRO_VERSION)"
-elif [ "$shared_read" -eq 1 ]; then
-  pass "live: the oracle read the token inside the ship's own session ($KIRO_VERSION)"
-else
-  diagnose_fail "the token reached no sub-agent transcript, so the oracle's own read_file did not run"
-fi
+
+# Where did a sub-agent read <token>? The agent id of a child session naming the
+# ship as its parent (3.10.0), `shared` for a sub-execution inside the ship's
+# own session (through 3.8.2), or nothing.
+read_by() {  # <token>
+  local meta dir sub
+  for meta in "$KH"/sessions/*/sess_*/session.json; do
+    [ -f "$meta" ] || continue
+    dir=${meta%/session.json}
+    [ "${dir##*/}" != "$SHIP" ] && [ "$(jq -r '.parentSessionId // empty' "$meta")" = "$SHIP" ] || continue
+    if grep -qF "$1" "$dir/messages.jsonl" 2>/dev/null; then
+      jq -r '._meta.kiro.serverSession.agentId // "an unnamed agent"' "$meta"
+      return 0
+    fi
+  done
+  for sub in "$KH"/sessions/*/"$SHIP"/sub-executions/*.jsonl; do
+    [ -f "$sub" ] || continue
+    if grep -qF "$1" "$sub"; then
+      printf 'shared\n'
+      return 0
+    fi
+  done
+}
+
+case "$(read_by "$TOKEN")" in
+  "$ORACLE") pass "live: the oracle read the token in a session of its own whose record names the ship as parentSessionId ($KIRO_VERSION)" ;;
+  shared) pass "live: the oracle read the token inside the ship's own session ($KIRO_VERSION)" ;;
+  '') diagnose_fail "the token reached no sub-agent transcript, so the oracle's own read_file did not run" ;;
+  *) diagnose_fail "the token was read by $(read_by "$TOKEN"), not by the oracle $ORACLE" ;;
+esac
 grep -qxF "$TOKEN" "$ANSWER" || diagnose_fail "the ship wrote '$(cat "$ANSWER")' instead of the oracle's answer $TOKEN"
 pass "kiro-cli live sub-agent sessions keep their tools and stay out of the ship's lifecycle"
+
+if [ -z "$SEAT" ]; then
+  printf '# skip: no user agent called; set FM_KIRO_SUBAGENT_LIVE_SEAT to an agent in %s/.kiro/agents\n' "$LOGIN_HOME"
+  exit 0
+fi
+grep -qxF "$SEAT_TOKEN" "$SEAT_ANSWER" \
+  || diagnose_fail "the ship wrote '$(cat "$SEAT_ANSWER")' instead of the user seat $SEAT's answer $SEAT_TOKEN"
+case "$(read_by "$SEAT_TOKEN")" in
+  "$SEAT") pass "live: the user seat $SEAT read its token in a session of its own ($KIRO_VERSION)" ;;
+  shared) pass "live: the user seat $SEAT read its token inside the ship's own session ($KIRO_VERSION)" ;;
+  *) diagnose_fail "the seat token was read by '$(read_by "$SEAT_TOKEN")', not by the user seat $SEAT" ;;
+esac
+pass "kiro-cli live: a ship calls the operator's own agent $SEAT through the task KIRO_HOME, with no link in its worktree"

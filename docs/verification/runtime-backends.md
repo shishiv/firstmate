@@ -277,6 +277,31 @@ blocked [at=<epoch>]: kiro worker session <sub-agent session> stopped: Kiro wrot
 not ok - kiro-cli 3.10.0: the ship never wrote its oracle's answer within 150s
 ```
 
+### Kiro user agents in the task home, 2026-12-09
+
+Verified on 2026-12-09 against kiro-cli 3.10.0 (KAS 0.66.159) on Linux, in lab homes built by `fm_kiro_build_task_home`; no production home or worker was touched.
+Kiro's agent server reads the user's own agents from `<KIRO_HOME>/agents`, which `kiro-cli agent list` prints as its `Global` folder, and not from `~/.kiro/agents`, so the task's isolated `KIRO_HOME` hid the operator's `~/.kiro/agents` and a ship's `invoke_sub_agent` with name `pstack-opus` returned `Agent 'pstack-opus' not found in registry`.
+The V3 `/agent` picker listed a link `<KIRO_HOME>/agents/pstack-opus.md` to the operator's entry, itself a link to a file elsewhere, and a link to a JSON agent as `Global` agents under their declared names, also with `KIRO_HOME` outside the login `HOME`.
+One link to the whole folder at `<KIRO_HOME>/agents/user` was scanned recursively: agents that declare a `name` kept it, every other agent file got an id prefixed with `user/`, and the V2 `kiro-cli agent list` listed nothing through that link and lists no `.md` agent at all.
+With its own `.kiro/agents/pstack-opus.md` in the workspace, the picker listed `pstack-opus` once, from `Workspace`, and the other seats from `Global`.
+`fm_kiro_link_user_agents` therefore links each top-level entry under its own name, which keeps the ids the operator's own sessions use.
+The live guard refreshes this record with one of the operator's own agents:
+
+```sh
+FM_KIRO_SUBAGENT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 FM_KIRO_SUBAGENT_LIVE_SEAT=pstack-opus bin/fm-test-run.sh tests/fm-kiro-subagent-live-e2e.test.sh
+```
+
+```text
+ok - live: the user seat pstack-opus read its token in a session of its own (kiro-cli 3.10.0)
+ok - kiro-cli live: a ship calls the operator's own agent pstack-opus through the task KIRO_HOME, with no link in its worktree
+```
+
+Run against the library from before the fix, the same guard failed:
+
+```text
+not ok - kiro-cli 3.10.0: the ship wrote 'Agent 'pstack-opus' not found in registry' instead of the user seat pstack-opus's answer FMSEAT-<pid>-<epoch>
+```
+
 ## Polytoken worker lifecycle
 
 Verified on 2026-10-14 with Polytoken 0.9.0 on macOS arm64 using the tmux worker path.

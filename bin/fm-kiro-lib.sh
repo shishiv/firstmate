@@ -191,6 +191,31 @@ fm_kiro_link_user_skills() {  # <kiro-home>
   ln -s -- "$src" "$home/skills"
 }
 
+# kiro-cli 3.10.0 reads user agents from <KIRO_HOME>/agents, not ~/.kiro/agents,
+# so the isolated KIRO_HOME hides the captain's agents and invoke_sub_agent finds
+# no user seat. That folder also holds Firstmate's own entries (the turn-end
+# registry and the V2 agent), so it cannot be one link like skills: each
+# top-level entry of the resolved ~/.kiro/agents gets a link of the same name,
+# made after Firstmate's own entries so those win a name collision and nothing
+# is written through a link. Each link names the entry inside the user's folder,
+# so an edit, a retargeted user link, or an agent added inside a linked subfolder
+# shows through at once; a new top-level entry shows at the next spawn or
+# relaunch. Hidden entries, such as Kiro Crew's lease and metadata folders, are
+# not agents and stay out. A worktree's own .kiro/agents still wins, and
+# teardown's rm -rf removes the links, never their targets.
+fm_kiro_link_user_agents() {  # <kiro-home>
+  local home=$1 src entry
+  [ -n "$home" ] || return 1
+  [ -n "${HOME:-}" ] && [ -d "$HOME/.kiro/agents" ] || return 0
+  src=$(cd -- "$HOME/.kiro/agents" 2>/dev/null && pwd -P) || return 0
+  fm_kiro_safe_dir "$home/agents" || return 1
+  for entry in "$src"/*; do
+    [ -e "$entry" ] || continue
+    [ ! -e "$home/agents/${entry##*/}" ] && [ ! -L "$home/agents/${entry##*/}" ] || continue
+    ln -s -- "$entry" "$home/agents/${entry##*/}" || return 1
+  done
+}
+
 fm_kiro_write_settings() {  # <kiro-home>
   local home=$1
   fm_kiro_prepare_home "$home" || return 1
@@ -468,6 +493,9 @@ fm_kiro_remove_v3_project_config() {  # <workspace> <task-id>
 #                                only when a V2 agent name is given;
 #   agents/fm-turn-end.d/<tok> - this task's registry entry naming
 #                                state/<id>.turn-ended;
+#   agents/<user entry>        - a link to each top-level entry of the
+#                                captain's ~/.kiro/agents, so a worker reaches
+#                                the user's seats (fm_kiro_link_user_agents);
 #   workspace-roots/<hash>/permissions.yaml - pre-registered workspace trust
 #                                (see fm_kiro_trust_workspace), when a workspace
 #                                is given;
@@ -508,6 +536,7 @@ fm_kiro_build_task_home() {  # <kiro-home> <v2-agent-name-or-empty> <turn-end-pa
   printf '%s\n' "$turnend" > "$auth_file" || return 1
   token=${auth_file##*/}
   printf 'token=%s\n' "$token" > "$home/.fm-kiro-turnend" || return 1
+  fm_kiro_link_user_agents "$home" || return 1
   printf '%s\n' "$token"
 }
 
