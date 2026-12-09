@@ -100,7 +100,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Project and secondmate registries.
 - Captain preferences and optional shared captain preferences.
-- Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
+- Learnings, backlog, briefs, scout reports, optional task status archives, kiro-cli tasks' Kiro credit records, and the optional per-task no-mistakes pipeline-spend ledger.
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 
 `state/` holds runtime records:
@@ -1949,7 +1949,7 @@ When every root is exhausted or unusable, the launch refuses, names the pool and
 `bin/fm-kiro-account-pool.sh check` moves workers off an exhausted account.
 It reads each pooled ship's and scout's own Kiro session history, and when the newest event there is a `UsageLimitReachedError`, or an error naming the monthly usage limit, rather than an assistant reply, it records that account in the ledger and relaunches that task with `bin/fm-control.sh <id> relaunch --note`, which puts it on the next account.
 A worker on the same account that has not hit the limit yet keeps its conversation; its next turn fails, and the following check moves it.
-The relaunched worker keeps its local copy and instructions and loses only that task's conversation.
+The relaunched worker keeps its local copy and instructions and loses only that task's conversation; what that conversation spent is kept first in `data/<id>/kiro-credits.json` ([`bin/fm-kiro-credits.sh`](../bin/fm-kiro-credits.sh)).
 With no account left, `check` exits 2 and names the waiting workers without touching them.
 `mark <root>` records an exhaustion by hand, `status` lists each root with `exhausted` or `open` and the workers on it, and `--dry-run` reports what `check` would do; the script's header owns the exit codes.
 

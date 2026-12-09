@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_d1ffd9be-e34e-4679-b2cb-e7ab445f2fc3",
+  "title": "Subagent · pstack-haiku",
+  "createdAt": "2026-12-09T10:44:54.761Z",
+  "lastModifiedAt": "2026-12-09T10:44:59.985Z",
+  "parentSessionId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+  "createdReason": "subagent",
+  "modelId": "claude-opus-5.5",
+  "effortLevel": "max",
+  "rootConversationId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+  "_meta": {
+    "kiro": {
+      "serverSession": {
+        "role": "subagent",
+        "ownerSessionId": "sess_c8542c2e-91ca-4d0a-a100-c1f7357c6b11",
+        "agentId": "pstack-haiku"
+      },
+      "modelId": "claude-opus-5.5",
+      "effortLevel": "max"
+    }
+  }
+}

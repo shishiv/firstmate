@@ -388,6 +388,10 @@
 # Opt-in config/record-export-root delegates the record archive transaction to
 # bin/fm-record-export.sh immediately before status, metadata, or inbox records
 # for the retiring task are removed. A failed commit retains those sources.
+# A kiro-cli task's Kiro home is removed only through bin/fm-kiro-lib.sh's
+# fm_kiro_retire_task_home. A forced secondmate's child keeps its credit record
+# in its archive directory above. When retiring fails, teardown refuses with the
+# home and the task's records in place.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -487,7 +491,7 @@ unset _teardown_source
 # Archive paths live only in teardown; presentation/wake readers stay unaware.
 teardown_archive_directory() {  # <directory>
   if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then
-    echo "error: unsafe status archive directory: $1" >&2
+    echo "error: unsafe archive directory: $1" >&2
     return 1
   fi
   mkdir -p -- "$1"
@@ -514,8 +518,25 @@ teardown_prune_status_archives() {  # <task-directory>
   return 0
 }
 
+teardown_ensure_archive_dir() {  # <relative> -> its physical directory
+  local relative=$1 dir part
+  mkdir -p -- "$DATA" || return 1
+  dir=$(CDPATH='' cd -- "$DATA" && pwd -P) || return 1
+  while [ -n "$relative" ]; do
+    part=${relative%%/*}
+    fm_task_id_path_safe "$part" || {
+      echo "error: unsafe archive path component: $part" >&2
+      return 1
+    }
+    dir="$dir/$part"
+    teardown_archive_directory "$dir" || return 1
+    case "$relative" in */*) relative=${relative#*/} ;; *) relative= ;; esac
+  done
+  printf '%s\n' "$dir"
+}
+
 teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
-  local state=$1 task=$2 relative=${3:-$2} dir part archive n=0 entry
+  local state=$1 task=$2 relative=${3:-$2} dir archive n=0 entry
   if [ ! -e "$CONFIG/status-archive" ]; then
     status_retire_presentation_task "$state" "$task" || return $?
     rm -f -- "$state/.paused-overdue-$task" || return 1
@@ -531,20 +552,7 @@ teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
     echo "error: unsafe status archive source: $state/$task.status" >&2
     return 1
   fi
-  # The configured root may itself be relocated through a symlink; only
-  # archive components below that trusted root must refuse symlinks.
-  mkdir -p -- "$DATA" || return 1
-  dir=$(CDPATH='' cd -- "$DATA" && pwd -P) || return 1
-  while [ -n "$relative" ]; do
-    part=${relative%%/*}
-    fm_task_id_path_safe "$part" || {
-      echo "error: unsafe status archive path component: $part" >&2
-      return 1
-    }
-    dir="$dir/$part"
-    teardown_archive_directory "$dir" || return 1
-    case "$relative" in */*) relative=${relative#*/} ;; *) relative= ;; esac
-  done
+  dir=$(teardown_ensure_archive_dir "$relative") || return 1
   archive="$dir/status.log"
   while [ -e "$archive" ] || [ -L "$archive" ]; do
     n=$((n + 1))
@@ -3798,7 +3806,7 @@ endpoint_close_refusal() {  # <subject> <backend> <target> <honors-force>
 }
 
 cleanup_firstmate_home_children() {
-  local home=$1 archive_parent=${2:-$ID} sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_rex_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_pool_slot
+  local home=$1 archive_parent=${2:-$ID} sub_state child_meta child_id child_t child_wt child_proj child_kind child_home child_rex_home child_backend child_orca_worktree_id child_return_rc child_busy_gen child_owner_rc child_pool_slot children_archive
   sub_state="$home/state"
   [ -d "$sub_state" ] || return 0
   for child_meta in "$sub_state"/*.meta; do
@@ -3919,11 +3927,13 @@ cleanup_firstmate_home_children() {
       child_busy_gen=$(cat "$sub_state/$child_id.busy-gen" 2>/dev/null || true)
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
+    if [ -e "$sub_state/$child_id.kiro-home" ] || [ -L "$sub_state/$child_id.kiro-home" ]; then
+      children_archive=$(teardown_ensure_archive_dir "$archive_parent/children") || return 1
+      fm_kiro_retire_task_home "$sub_state" "$child_id" "$children_archive" || return 1
+    fi
     teardown_retire_status "$sub_state" "$child_id" "$archive_parent/children/$child_id" || return 1
     fm_wake_queue_prune_task "$sub_state" "$child_id" "$child_t" 2>/dev/null || true
     fm_backlog_atomic_transition remove "$sub_state/$child_id.meta" "task record" "$sub_state" || return 1
-    # The per-task kiro-cli KIRO_HOME is a directory (rm -rf), the rest are files.
-    rm -rf "$sub_state/$child_id.kiro-home"
     rm -f "$sub_state/$child_id.turn-ended" "$sub_state/$child_id.progress" \
       "$(fm_wake_signal_seen_path "$sub_state" "$sub_state/$child_id.turn-ended")" \
       "$sub_state/$child_id.pi-ext.ts" "$sub_state/$child_id.omp-ext.ts" \
@@ -4495,11 +4505,10 @@ LAUNCH_HOME_TOKEN=$(teardown_launch_home_token "$FM_HOME") || LAUNCH_HOME_TOKEN=
 if [ -n "$LAUNCH_HOME_TOKEN" ]; then
   rm -rf "/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"
 fi
-# Remove the per-task kiro-cli KIRO_HOME (state/<id>.kiro-home), which holds the
-# firstmate-owned settings, turn-end agent config, guarded hook script, and token
-# registry (bin/fm-spawn.sh). It is a directory, so it needs rm -rf like TASK_TMP
-# rather than the rm -f list below; empty for every non-kiro-cli task.
-rm -rf "$STATE/$ID.kiro-home"
+if ! fm_kiro_retire_task_home "$STATE" "$ID" "$DATA"; then
+  echo "error: teardown of $ID stopped before removing its Kiro home; fix the error above and rerun teardown" >&2
+  exit 1
+fi
 remove_pr_poll_artifacts "$STATE" "$ID" || exit 1
 retire_busy_state "$STATE" "$ID" "$BUSY_GEN" || exit 1
 # Opt-in fleet activity ledger (docs/fleet-ledger.md), before the status log is

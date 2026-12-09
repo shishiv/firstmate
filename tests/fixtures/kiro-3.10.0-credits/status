@@ -1,0 +1,1 @@
+working [at=1796813620]: setup done (branch fm/fm-creditos-por-etapa); H14/X2 confirmed on kiro-cli 3.10.0: credits live only in state/<id>.kiro-home sessions, deleted by cleanup and also by every relaunch; sub-agent sessions carry their own credits; designing the record

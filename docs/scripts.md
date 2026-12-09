@@ -206,6 +206,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-backlog-pruner.sh`   | Weekly pruner for this home's backlog: report, apply, and arm or disarm its timer |
 | `fm-branch-outcome-lib.sh` | Bounded reader of the causal outcome index shared by the wake drain and inactive reconciliation |
 | `fm-kiro-account-pool.sh` | Move this home's Kiro ships and scouts to a `config/kiro-account-pool` account that still has credit |
+| `fm-kiro-credits.sh`     | Keep what a kiro-cli task's Kiro sessions spent before their home is removed, and print it per task, stage, and session |
 | `fm-kiro-lib.sh`         | Own the Kiro CLI home and project-scoped `.kiro/` configuration for Firstmate sessions |
 | `fm-kiro-primary.sh`     | Launch a Firstmate primary on Kiro CLI with its engine, isolated Kiro home, hooks, and trust flags |
 | `fm-kiro-turnend-hook.sh` | Kiro CLI lifecycle-hook adapter shared by every Firstmate Kiro session                |

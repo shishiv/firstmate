@@ -7368,7 +7368,7 @@ test_status_archive_missing_status_noop() {
 }
 
 test_status_archive_nested_secondmate_children() {
-  local case_dir home nested_home rc unsafe
+  local case_dir home nested_home rc unsafe kiro
   for unsafe in none children; do
     case_dir=$(make_case "status-archive-nested-$unsafe")
     write_meta "$case_dir" local-only secondmate
@@ -7390,6 +7390,11 @@ test_status_archive_nested_secondmate_children() {
     printf 'marker\n' > "$case_dir/state/.paused-overdue-task-x1"
     printf 'marker\n' > "$home/state/.paused-overdue-nested-sm"
     printf 'marker\n' > "$nested_home/state/.paused-overdue-grandchild"
+    for kiro in "$home/state/nested-sm" "$nested_home/state/grandchild"; do
+      mkdir -p "$kiro.kiro-home/sessions/ws/sess_${kiro##*/}"
+      printf '{"timestamp":"2026-12-09T10:00:00.000Z","payload":{"type":"session_metadata","key":"creditSplit","value":{"main":2.5,"delegated":0,"auxiliary":0}}}\n' \
+        > "$kiro.kiro-home/sessions/ws/sess_${kiro##*/}/messages.jsonl"
+    done
     if [ "$unsafe" = children ]; then
       mkdir -p "$case_dir/data/task-x1" "$case_dir/outside"
       ln -s "$case_dir/outside" "$case_dir/data/task-x1/children"
@@ -7399,19 +7404,26 @@ test_status_archive_nested_secondmate_children() {
     if [ "$unsafe" = children ]; then
       expect_code 1 "$rc" "symlinked child archive directory"
       assert_present "$nested_home/state/grandchild.status" "unsafe child archive lost history"
+      assert_present "$nested_home/state/grandchild.kiro-home/sessions" "unsafe child archive lost the grandchild's Kiro sessions"
       assert_absent "$case_dir/outside/nested-sm" "child archive escaped through symlink"
     else
       expect_code 0 "$rc" "nested secondmate status archive: $(cat "$case_dir/stderr")"
       assert_grep 'parent history' "$case_dir/data/task-x1/status.log" "parent history missing"
       assert_grep 'child history' "$case_dir/data/task-x1/children/nested-sm/status.log" "child history missing"
       assert_grep 'grandchild history' "$case_dir/data/task-x1/children/nested-sm/children/grandchild/status.log" "grandchild history missing"
+      assert_equals sess_nested-sm \
+        "$(jq -r '.sessions[0].session' "$case_dir/data/task-x1/children/nested-sm/kiro-credits.json")" \
+        "the child's Kiro credits must be kept beside its status archive"
+      assert_equals sess_grandchild \
+        "$(jq -r '.sessions[0].session' "$case_dir/data/task-x1/children/nested-sm/children/grandchild/kiro-credits.json")" \
+        "the grandchild's Kiro credits must be kept beside its status archive"
       assert_absent "$case_dir/state/.paused-overdue-task-x1" "parent overdue marker survived teardown"
       assert_absent "$home/state/.paused-overdue-nested-sm" "child overdue marker survived teardown"
       assert_absent "$nested_home/state/.paused-overdue-grandchild" "grandchild overdue marker survived teardown"
       assert_absent "$home" "forced retirement retained secondmate home"
     fi
   done
-  pass "forced secondmate retirement preserves two descendant levels and refuses linked child directories"
+  pass "forced secondmate retirement preserves two descendant levels, their Kiro credits included, and refuses linked child directories"
 }
 
 # A fake lsof marks the first reaper scan and writes the worker's last change

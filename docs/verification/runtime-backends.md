@@ -319,6 +319,31 @@ FM_KIRO_GUARD_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 bin/fm-test-run.sh
 ok - live: a ship's read_file and shell read of a credential file and its pkill were refused, and an ordinary file was read (kiro-cli 3.10.0)
 ```
 
+### Kiro credits per session, 2026-12-09
+
+Verified on 2026-12-09 against kiro-cli 3.10.0 (KAS 0.66.159) on Linux, by reading the session records of Firstmate workers on one host without changing them, and with one lab ship in a home built by `fm_kiro_build_task_home` and `fm_kiro_install_v3_project_config <workspace> <id> <kiro-home> ship`; no production home or worker was changed.
+
+- Each session's `messages.jsonl` holds `session_metadata` records keyed `creditSplit` whose `value` is the session's running total `{main, delegated, auxiliary}` after each model request.
+  In all 20 sessions read, the largest with 2,029 such records, no total ever went down.
+- A sub-agent session reports its own spend as `delegated`, with `main` at 0, and the worker's own session keeps its `delegated` at 0 while its sub-agents run.
+  A kiro-cli 3.8.2 worker had no sub-agent sessions and counted their spend in its own `delegated`.
+- A sub-agent's `session.json` names its parent's `modelId` and `effortLevel`: a `pstack-haiku` seat recorded `claude-opus-5.5` and `max`.
+  `logs/*/kiro.log` records `invoke_subagent.session_opened` with `subagentId` and `subagentSessionId`, and then `invoke_subagent.starting` with `subagentId`, `modelId`, and `effortLevel`, under one `requestId`, naming the model Kiro started it on: `claude-haiku-5.5` and `medium` for that seat.
+
+`tests/fixtures/kiro-3.10.0-credits` holds a worker session and two of its sub-agent sessions cut to the fields `bin/fm-kiro-credits.sh` reads, and `tests/fm-kiro-credits.test.sh` replays them.
+The live guard refreshes this record after a kiro-cli upgrade:
+
+```sh
+FM_KIRO_CREDITS_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 bin/fm-test-run.sh tests/fm-kiro-credits-live-e2e.test.sh
+```
+
+```text
+ok - live: the ship's session and its oracle's session of its own are both recorded (kiro-cli 3.10.0)
+ok - live: each session carries the model Kiro ran it on, the ship's claude-sonnet-5.5 and the oracle's claude-opus-5.5 (kiro-cli 3.10.0)
+ok - live: the oracle reports its spend in its own session and the ship's does not count it again (kiro-cli 3.10.0)
+ok - live: the oracle's credits land in the stage it ran in and the stages add up to the task total (kiro-cli 3.10.0)
+```
+
 ## Polytoken worker lifecycle
 
 Verified on 2026-10-14 with Polytoken 0.9.0 on macOS arm64 using the tmux worker path.
