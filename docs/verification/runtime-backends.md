@@ -350,22 +350,24 @@ Verified on 2026-12-09 against kiro-cli 3.10.0 (`@kiro/agent` 0.66.159) on Linux
 The bundled chat agent ends a turn after 300 model requests, its fixed `agentIterationLimit`, and no setting changes it; the kiro-cli 3.8.2 bundle (`@kiro/agent` 0.66.145) has the same 300.
 The ship ran a chain of 400 shell steps, each needing the previous step's output, so every step took one model request.
 Its first turn stopped after 300 model requests, and the TUI printed `The turn stopped at its execution limit`.
-The turn's Stop hooks completed at 11:05:17.425Z with this payload, which names no stop reason:
+The turn's Stop hooks ran at 13:48:50.309Z with this payload, which names no stop reason:
 
 ```json
 {"session_id":"sess_<id>","hook_event_name":"Stop","cwd":"<workspace>","running_jobs":[]}
 ```
 
-Kiro wrote the turn's end to `KIRO_HOME/sessions/<workspace-hash>/<session>/messages.jsonl` only after that, at 11:05:17.431Z:
+Kiro wrote the turn's end to `KIRO_HOME/sessions/<workspace-hash>/<session>/messages.jsonl` only after that, at 13:48:50.312Z:
 
 ```json
-{"id":"<turn>-turn-end","timestamp":"2026-12-09T11:05:17.431Z","payload":{"type":"turn_end","stopReason":"max_turn_requests","executionId":"<turn>","turnId":"<turn>","boundarySource":"observed"}}
+{"id":"<turn>-turn-end","timestamp":"2026-12-09T13:48:50.312Z","payload":{"type":"turn_end","stopReason":"max_turn_requests","executionId":"<turn>","turnId":"<turn>","boundarySource":"observed"}}
 ```
 
-The watcher's `kiro_turn_limit_tick` wrote its resume steer at 11:05:25Z, the doorbell started the ship's next turn at 11:05:26Z, the ship acknowledged the steer, and that turn finished the chain with `stopReason` `end_turn` after 104 more model requests.
+The watcher's `kiro_turn_limit_tick` wrote its resume steer at 13:48:53Z, and the doorbell started the ship's next turn at 13:48:54.624Z, before the tick wrote its ledger row at 13:48:55Z.
+At 13:48:57Z the signal scan dropped the stopped turn's end from its batch, and the watcher woke nobody.
+The ship acknowledged the steer, and that turn finished the chain with `stopReason` `end_turn` after 103 more model requests.
 In the same bundle the chat agent's stop router ends a turn at that limit even when a Stop hook asks to continue, so only a new prompt resumes it.
-The run took 14 minutes and 20.8 credits.
-`tests/fixtures/kiro-3.10.0-turn-limit` holds that run's records around the stop, with each record's content, arguments, and values removed, and `tests/fm-wake-queue.test.sh` replays them.
+The run took 13 minutes and 21.4 credits.
+`tests/fixtures/kiro-3.10.0-turn-limit` holds the records around the stop of an earlier run of this guard that day, at 11:05Z, with each record's content, arguments, and values removed, and `tests/fm-wake-queue.test.sh` replays them.
 The live guard refreshes this record after a kiro-cli upgrade; a `TMPDIR` on disk keeps the engine Kiro unpacks into the lab's `KIRO_HOME` out of a tmpfs `/tmp`:
 
 ```sh
@@ -374,7 +376,7 @@ TMPDIR=<dir on disk> FM_KIRO_TURN_LIMIT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-hai
 
 ```text
 ok - live: the ship's turn ended with stopReason max_turn_requests after 300 model requests (kiro-cli 3.10.0)
-ok - live: the watcher resumed the stopped turn once through the inbox, and the ship's next turn finished the chain (kiro-cli 3.10.0)
+ok - live: the watcher resumed the stopped turn once through the inbox without waking firstmate, and the ship's next turn finished the chain (kiro-cli 3.10.0)
 ok - kiro-cli live turn-limit stop is read from the session record and resumed by the watcher
 ```
 
