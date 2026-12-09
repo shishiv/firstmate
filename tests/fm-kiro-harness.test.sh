@@ -516,11 +516,110 @@ test_kiro_worker_tool_check_stops_a_session_without_its_tools() {
   pass "Kiro worker tool check stops a session missing read, list, or search tools and passes a full one"
 }
 
+# kiro-cli 3.10.0 runs each invoke_sub_agent call as a session of its own: its
+# hooks carry its own session_id, Kiro's record of it names the worker's session
+# as parentSessionId, and its request records sit under its conversation id, so
+# the tool check finds none under requests/<its session>. The fixtures are one
+# live 3.10.0 run with the oracle and a shell sub-agent, trimmed to the fields
+# the hook reads, and the events below follow that run's order: the worker's
+# turn ends while its sub-agent works, and the job's end reaches the worker as a
+# new prompt in its own session.
+test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone() {
+  local id rec subagent_state kh hook gen rc out fx worker oracle bucket msg busy
+  id="kiro-subagent-z9-$$"
+  rec=$(make_kiro_spawn_case subagent "$id")
+  read_kiro_spawn_record "$rec"
+  run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto >/dev/null 2>&1
+  subagent_state="$HOME_DIR/state"
+  kh="$subagent_state/$id.kiro-home"
+  hook="$ROOT/bin/fm-kiro-turnend-hook.sh"
+  gen=$(cat "$subagent_state/$id.busy-gen" 2>/dev/null) || fail "Kiro spawn did not arm a busy generation"
+  fx="$ROOT/tests/fixtures/kiro-3.10.0-subagent"
+  worker=sess_3b32f0ef-4cb0-4186-b012-73471dbb793c
+  oracle=sess_36e2a9c6-4950-417b-8f0c-e9b9fb86c548
+  bucket=d55765d1f21bdbad
+  cp -R "$fx/kiro-home/." "$kh/" || fail "could not seed the kiro-cli 3.10.0 session and request records"
+  drive_kiro_json() {  # [<dump-env>], payload on stdin
+    (cd "$WT_DIR" && env FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$subagent_state" \
+      KIRO_HOME="$kh" KIRO_WORKSPACE_ROOT="$WT_DIR" \
+      FM_KIRO_TASK_ID="$id" FM_KIRO_STATE="$subagent_state" FM_KIRO_BUSY_GEN="$gen" \
+      ${1:+KIRO_DUMP_REQUESTS=1 KIRO_DUMP_REQUESTS_DIR="$kh/requests"} PATH="$FAKEBIN_DIR:$BASE_PATH" \
+      bash "$hook") 2>&1
+  }
+  assert_worker_lifecycle_untouched() {  # <what>
+    [ ! -s "$subagent_state/$id.status" ] || fail "$1 must never write the worker's status: $(cat "$subagent_state/$id.status")"
+    assert_absent "$kh/.fm-kiro-tools-failed" "$1 must never stop the worker's session"
+    assert_absent "$subagent_state/$id.turn-ended" "$1 must not end the worker's turn"
+    [ "$(cat "$subagent_state/$id.busy-state")" = "$busy" ] || fail "$1 must not change the worker's busy record: $(cat "$subagent_state/$id.busy-state")"
+    [ "$(cat "$kh/.fm-kiro-session")" = "$gen $worker" ] || fail "$1 must not rebind the worker's session record: $(cat "$kh/.fm-kiro-session")"
+    [ "$(cut -d' ' -f1 "$kh/.fm-kiro-tools-ok")" = "$worker" ] || fail "$1 must not be recorded as a checked worker session: $(cat "$kh/.fm-kiro-tools-ok")"
+  }
+  : > "$subagent_state/$id.status"
+
+  drive_kiro_json dump < "$fx/hooks/worker-user-prompt-submit.json" >/dev/null
+  out=$(drive_kiro_json dump < "$fx/hooks/worker-pre-tool-invoke-sub-agent.json"); rc=$?
+  [ "$rc" -eq 0 ] || fail "the worker's own first tool call must pass its tool check, got exit $rc: $out"
+  drive_kiro_json dump < "$fx/hooks/worker-stop-subagent-running.json" >/dev/null
+  assert_present "$subagent_state/$id.turn-ended" "the worker's own turn end must still reach firstmate while its sub-agent works"
+  rm -f "$subagent_state/$id.turn-ended" "$subagent_state/$id.progress"
+  busy=$(cat "$subagent_state/$id.busy-state")
+  case "$busy" in *' state=idle '*) ;; *) fail "the worker's own Stop must still close its turn, got: $busy" ;; esac
+  msg=$(. "$ROOT/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$subagent_state" "$id" "steer for the worker")
+
+  # The sub-agent's tool loads: Kiro filed its request records under its
+  # conversation id, never under requests/<its session>.
+  cp -R "$fx/kiro-home/requests/." "$kh/requests/"
+  assert_absent "$kh/requests/$oracle" "the fixture must keep the 3.10.0 layout, with no record under the sub-agent's session id"
+  out=$(drive_kiro_json dump < "$fx/hooks/subagent-pre-tool-read-file.json"); rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "a sub-agent's tool call must run under its worker's check, got exit $rc: $out"
+  assert_present "$subagent_state/$id.progress" "a sub-agent's tool call must still count as the worker's progress"
+  [ -z "$(find "$kh/requests" -name '*.json' 2>/dev/null)" ] || fail "a sub-agent's tool call must prune the request records it does not need"
+  assert_absent "$subagent_state/$id.inbox/.delivered/${msg##*/}" "a sub-agent must never claim the worker's steering"
+  assert_worker_lifecycle_untouched "a sub-agent's tool call"
+  out=$(drive_kiro_json < "$fx/hooks/subagent-pre-tool-read-file.json"); rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "a sub-agent's tool call must run even without request recording, got exit $rc: $out"
+  out=$(drive_kiro_json dump < "$fx/hooks/subagent-post-tool-read-file.json"); rc=$?
+  [ "$rc" -eq 0 ] || fail "a sub-agent's PostToolUse must pass, got exit $rc: $out"
+  out=$(drive_kiro_json dump < "$fx/hooks/subagent-pre-tool-shell.json"); rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "a shell sub-agent's foreground command must run, got exit $rc: $out"
+  out=$(drive_kiro_json dump < "$fx/hooks/subagent-pre-tool-background-shell.json"); rc=$?
+  [ "$rc" -eq 2 ] || fail "a sub-agent's self-detaching command must still be denied, got exit $rc"
+  assert_contains "$out" "detaches itself from the current turn" "the sub-agent's deny reason must name self-detachment"
+  assert_worker_lifecycle_untouched "a sub-agent's shell command"
+
+  # The sub-agent's turn end: kiro-cli 3.10.0 fires no prompt or Stop event in
+  # a sub-agent session, and one with that session's id changes nothing.
+  sed "s/$worker/$oracle/" "$fx/hooks/worker-user-prompt-submit.json" | drive_kiro_json dump >/dev/null
+  sed "s/$worker/$oracle/" "$fx/hooks/worker-stop-subagent-running.json" | drive_kiro_json dump >/dev/null
+  assert_worker_lifecycle_untouched "a sub-agent's prompt or turn end"
+
+  # The job's end reaches the worker as a prompt in its own session, and the
+  # worker's next own tool call takes the steering the sub-agent never saw.
+  drive_kiro_json dump < "$fx/hooks/worker-user-prompt-job-notification.json" >/dev/null
+  case "$(cat "$subagent_state/$id.busy-state")" in *' state=busy '*) ;; *) fail "the job notification must open the worker's next turn: $(cat "$subagent_state/$id.busy-state")" ;; esac
+  out=$(drive_kiro_json dump < "$fx/hooks/worker-pre-tool-shell.json"); rc=$?
+  [ "$rc" -eq 2 ] || fail "the worker's next own tool call must deliver the waiting steer, got exit $rc: $out"
+  assert_contains "$out" "steer for the worker" "the worker must receive the steer the sub-agent never saw"
+  [ ! -s "$subagent_state/$id.status" ] || fail "a sub-agent run must leave the worker's status untouched: $(cat "$subagent_state/$id.status")"
+
+  # The worker's own safety stays: a session with no parent in Kiro's record and
+  # no request record is still stopped and reported once.
+  mkdir -p "$kh/sessions/$bucket/sess_fresh"
+  sed "s/$worker/sess_fresh/" "$kh/sessions/$bucket/$worker/session.json" > "$kh/sessions/$bucket/sess_fresh/session.json"
+  out=$(sed "s/$worker/sess_fresh/" "$fx/hooks/worker-pre-tool-shell.json" | drive_kiro_json dump); rc=$?
+  [ "$rc" -eq 2 ] || fail "a worker session whose request record is missing must still be stopped, got exit $rc"
+  assert_contains "$out" "wrote no request record" "the worker's missing request record must still be named"
+  assert_contains "$(cat "$subagent_state/$id.status")" "kiro worker session sess_fresh stopped: Kiro wrote no request record" \
+    "the worker's missing request record must still be reported to firstmate"
+  pass "Kiro 3.10.0 sub-agent sessions run their tools and leave the worker's lifecycle alone, while the worker keeps its tool check"
+}
+
 # A busy Kiro ship takes steering from its own PreToolUse hook: the first tool
 # call after a record lands is held with the record's text on stderr (on
 # kiro-cli 2.32.0 the only hook output the model reads mid-turn), exactly one of
 # several concurrent calls delivers it, the next call runs, a sub-agent's tool
-# calls never receive it, and a call with nothing new is silent.
+# calls under the worker's own session id (kiro-cli 3.8.2 and earlier) never
+# receive it, and a call with nothing new is silent.
 test_kiro_pretool_delivers_a_steer_mid_turn_exactly_once() {
   local id rec steer_state kh hook gen rc out i delivered msg
   id="kiro-steer-z8-$$"
@@ -2259,6 +2358,7 @@ test_kiro_semantic_busy_source_is_registered
 test_kiro_hooks_drive_semantic_busy_idle_and_progress
 test_kiro_pretool_denies_a_backgrounded_worker_command
 test_kiro_worker_tool_check_stops_a_session_without_its_tools
+test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone
 test_kiro_pretool_delivers_a_steer_mid_turn_exactly_once
 test_kiro_launch_is_the_interactive_tui_with_brief_model_effort_and_scope
 test_kiro_trust_dialog_refuses_without_answering

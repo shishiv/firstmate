@@ -1,0 +1,1 @@
+{"session_id":"sess_3b32f0ef-4cb0-4186-b012-73471dbb793c","hook_event_name":"UserPromptSubmit","cwd":"/tmp/kiro-lab/ws","prompt":"This is a short lab probe of sub-agent behavior. Do exactly these steps in order and nothing else.\n1. Run the shell command `echo main-step-1` with execute_bash"}

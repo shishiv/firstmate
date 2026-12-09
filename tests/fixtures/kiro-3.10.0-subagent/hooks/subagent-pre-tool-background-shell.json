@@ -1,0 +1,1 @@
+{"session_id":"sess_0887e317-d79d-4a41-acb4-a629c4488f8b","hook_event_name":"PreToolUse","cwd":"/tmp/kiro-lab/ws","tool_name":"execute_bash","tool_input":{"command":"sleep 1 &","description":"Run background sleep command","cwd":"/tmp/kiro-lab/ws","run_in_background":false,"timeout":null}}

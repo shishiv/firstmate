@@ -53,6 +53,7 @@ Asked to create a file and run `id`, the oracle did neither and no file appeared
 A negative control listed `fs_write` and `execute_bash` in a sub-agent's tools beside the oracle's deny rules, under `-a`; both calls came back `Tool call denied by user's permissions. Rule: deny fs_write matching "*" Source: subagent-profile.` and the same for `shell`, so the permission rules, not only the tool list, hold the oracle read-only.
 In the interactive run, a probe hook file logged each hook payload: one `UserPromptSubmit`, the worker's `invoke_sub_agent` and the oracle's own `read_file` and `subagent_response` calls as `PreToolUse` and `PostToolUse` events under the worker's one `session_id`, and a single `Stop` after the worker's answer.
 The oracle's turn therefore adds progress events but no early idle.
+From kiro-cli 3.10.0 the oracle runs as a session of its own instead ([Kiro sub-agent sessions, 2026-12-09](#kiro-sub-agent-sessions-2026-12-09)).
 A sub-agent that listed the CLI aliases `fs_read`, `grep`, and `glob` received none of them; it received `read_file`, `grep_search`, and `file_search` when it listed those ids, which is why the oracle names V3 tool ids.
 
 ### Kiro worker tools on the default agent, 2026-10-18
@@ -243,6 +244,38 @@ After the launch, the relaunch, and the recovery, a marked request was moved to 
 The parent's reply source mirrored each answer into its own `state/<id>.status`, and each pending request recorded `phase=resolved` and `resolved_via=status`.
 Retirement closed the mate's workspace, removed the remote home, and left no task temporary directory on the host.
 `tests/fm-remote-secondmate-kiro.test.sh` is the portable regression for the remote gates, the pinned account, its logged-out refusal, and retirement; repeat the commands above after a kiro-cli or Herdr upgrade to refresh this record.
+
+### Kiro sub-agent sessions, 2026-12-09
+
+Verified on 2026-12-09 against kiro-cli 3.10.0 (KAS 0.66.159) on Linux, with a ship on `claude-sonnet-5.5` and effort `low` in a lab home built by `fm_kiro_build_task_home` and `fm_kiro_install_v3_project_config <workspace> <id> <kiro-home> ship`, launched with `KIRO_DUMP_REQUESTS` set and a probe workspace hook that logged every hook payload; no production home or worker was touched.
+The ship called `invoke_sub_agent` for its oracle and for a shell sub-agent.
+Each sub-agent ran as a Kiro session of its own, and its `PreToolUse` and `PostToolUse` payloads carried that session's `session_id`, while the hook process kept `KIRO_SESSION_ID` at the ship's session.
+`KIRO_HOME/sessions/<workspace-hash>/<sub-agent session>/session.json` was written before the sub-agent's first model request, with `parentSessionId` and `rootConversationId` naming the ship's session and `createdReason` set to `subagent`.
+The sub-agent's request records went under `requests/<conversation id>/`, a uuid that is not its session id, with `invocation.agentName` naming the agent.
+No sub-agent session fired `UserPromptSubmit`, `SessionStart`, or `Stop`.
+The ship's `invoke_sub_agent` call moved to the background with no `PostToolUse`, the ship's `Stop` fired with `running_jobs` naming the sub-agent's session, and the end of that job reached the ship as a new `UserPromptSubmit` in its own session.
+
+Before the fix, the hook denied the oracle's first `read_file` and appended a `blocked:` line for the whole ship.
+After it, the oracle read its file, the shell sub-agent's foreground commands ran and its `sleep 1 &` was denied as self-detaching, the task status stayed empty, `.fm-kiro-tools-ok` listed only the ship's session, and `.fm-kiro-session` kept naming it.
+`tests/fixtures/kiro-3.10.0-subagent` holds that run's records, trimmed to the fields the hook reads, and `tests/fm-kiro-harness.test.sh` replays them.
+The live guard refreshes this record after a kiro-cli upgrade:
+
+```sh
+FM_KIRO_SUBAGENT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 bin/fm-test-run.sh tests/fm-kiro-subagent-live-e2e.test.sh
+```
+
+```text
+ok - live: the oracle consult stopped no session and wrote no blocked line (kiro-cli 3.10.0)
+ok - live: the oracle read the token in a session of its own whose record names the ship as parentSessionId (kiro-cli 3.10.0)
+ok - kiro-cli live sub-agent sessions keep their tools and stay out of the ship's lifecycle
+```
+
+Run against the hook from before the fix, the same guard failed and printed the false line from the task status:
+
+```text
+blocked [at=<epoch>]: kiro worker session <sub-agent session> stopped: Kiro wrote no request record under <kiro-home>/requests/<sub-agent session>, so the tools it offered could not be checked (kiro-cli 3.10.0); relaunch it with bin/fm-control.sh <id> relaunch
+not ok - kiro-cli 3.10.0: the ship never wrote its oracle's answer within 150s
+```
 
 ## Polytoken worker lifecycle
 

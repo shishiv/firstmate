@@ -1,0 +1,1 @@
+{"session_id":"sess_36e2a9c6-4950-417b-8f0c-e9b9fb86c548","hook_event_name":"PostToolUse","cwd":"/tmp/kiro-lab/ws","tool_name":"read_file","tool_input":{"path":"/tmp/kiro-lab/ws/probe.txt","offset":null,"limit":null},"tool_response":"<file name=\"/tmp/kiro-lab/ws/probe.txt\" language=\"plaintext\" >\n<content>\nPROBE-ALPHA-310 first line\nsecond line\n\n</content>\n</file>"}

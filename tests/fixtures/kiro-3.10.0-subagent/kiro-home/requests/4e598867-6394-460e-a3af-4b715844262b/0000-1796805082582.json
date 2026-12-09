@@ -1,0 +1,49 @@
+{
+  "invocation": {
+    "agentName": "firstmate-oracle-lab310",
+    "executionId": "ef0f805c-e4f6-4d5c-960a-b929d66aaa69",
+    "chatId": "39391476-cbdf-4931-aaf5-f2b255641be8"
+  },
+  "request": {
+    "conversationState": {
+      "conversationId": "4e598867-6394-460e-a3af-4b715844262b",
+      "agentTaskType": "vibe",
+      "chatTriggerType": "MANUAL",
+      "currentMessage": {
+        "userInputMessage": {
+          "modelId": "claude-opus-5.5",
+          "origin": "KIRO_CLI",
+          "userInputMessageContext": {
+            "tools": [
+              {
+                "toolSpecification": {
+                  "name": "read_file"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "web_fetch"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "load_resource"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "tool_call"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "report_progress"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

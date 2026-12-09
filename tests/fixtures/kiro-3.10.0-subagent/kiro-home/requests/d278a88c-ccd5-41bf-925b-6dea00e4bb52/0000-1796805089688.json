@@ -1,0 +1,49 @@
+{
+  "invocation": {
+    "agentName": "lab-helper",
+    "executionId": "080ccfdd-e864-4f70-9524-f7c275f0a723",
+    "chatId": "c2181883-fcf1-4fad-95d1-c4244d306e20"
+  },
+  "request": {
+    "conversationState": {
+      "conversationId": "d278a88c-ccd5-41bf-925b-6dea00e4bb52",
+      "agentTaskType": "vibe",
+      "chatTriggerType": "MANUAL",
+      "currentMessage": {
+        "userInputMessage": {
+          "modelId": "claude-haiku-5.5",
+          "origin": "KIRO_CLI",
+          "userInputMessageContext": {
+            "tools": [
+              {
+                "toolSpecification": {
+                  "name": "execute_bash"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "read_file"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "load_resource"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "tool_call"
+                }
+              },
+              {
+                "toolSpecification": {
+                  "name": "report_progress"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
