@@ -519,6 +519,7 @@ fm-remote-job-claim-reap.test.sh secondmate
 fm-remote-job-claim-retention.test.sh secondmate
 fm-remote-job-launchagent.test.sh secondmate
 fm-remote-secondmate-omp.test.sh secondmate
+fm-remote-secondmate-kiro.test.sh secondmate
 fm-runtime-pin-inheritance.test.sh secondmate
 fm-backlog-read-bound.test.sh session-bootstrap
 fm-inbox.test.sh session-bootstrap
