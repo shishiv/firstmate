@@ -1416,8 +1416,7 @@ test_home_brief_include_is_appended_last() {
 
 # A home writes its include to replace the brief's general working rules, so the
 # section's opening must rank an addition above a conflicting general rule (here
-# rule 3's browser tool) and name what an addition can never override. The old
-# one-line deferral made every home rule lose exactly where it conflicted.
+# rule 3's browser tool) and name what an addition can never override.
 test_home_brief_include_outranks_general_rules() {
   local home kind brief above section protected
   home="$TMP_ROOT/include-rank-home"

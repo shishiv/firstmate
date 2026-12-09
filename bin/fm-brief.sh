@@ -707,10 +707,9 @@ IFS= read -r -d '' SHARED_INFRA_RULE <<'EOF' || true
 EOF
 SHARED_INFRA_RULE=${SHARED_INFRA_RULE%$'\n'}
 
-# One shared string keeps the ship and scout obstacle rule identical. A worker
-# diagnoses first and reports blocked only after a second failed attempt, and
-# only after finishing the work that does not depend on the obstacle, so the
-# blocked line still ends its turn wherever config/wait-no-turns says so.
+# One shared string keeps the ship and scout obstacle rule identical. The rule
+# puts the blocked line after the remaining work because config/wait-no-turns
+# ends the turn at a blocked line.
 IFS= read -r -d '' SHARED_OBSTACLE_RULE <<'EOF' || true
 5. Diagnose an obstacle before you report it: read the error, then fix its cause or take another path these rules allow.
    If the same obstacle still stops you after a second attempt, finish every part of the task that does not depend on it, then append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
