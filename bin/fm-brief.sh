@@ -154,14 +154,19 @@
 # A home may carry standing worker instructions without editing this tracked
 # script: when config/brief-include.md exists under the active home, ship and
 # scout scaffolds append its text verbatim as their last section, "# Home brief
-# additions", which defers to every other section of the brief. It goes last
-# because the machine-read `# Task` heading resolves to its first match, so
-# appended text can never shadow it; a later scout promotion appends its ship
-# contract below it, which that position-free deference already covers. An
-# absent or blank file changes nothing; a present path that is not a readable
-# regular file, or text carrying its own "Delivery contract: mode=" line (which
-# a later scout promotion could not outrank), stops the scaffold before
-# anything is written. Secondmate charters never take it.
+# additions". It opens with BRIEF_INCLUDE_PRECEDENCE, the single owner of how
+# an addition ranks against the rest of the brief: a home writes its include to
+# replace general working rules, so an addition wins over those, while the
+# parts that delivery, supervision, and safety depend on can only be added to.
+# That rule names those parts by what they are rather than by position, so they
+# stay protected above the section, where the launch brief prepends its role
+# contract, and below it, where a later scout promotion appends its ship
+# contract. It goes last because the machine-read `# Task` heading resolves to
+# its first match, so appended text can never shadow it. An absent or blank
+# file changes nothing; a present path that is not a readable regular file, or
+# text carrying its own "Delivery contract: mode=" line (which a later scout
+# promotion could not outrank), stops the scaffold before anything is written.
+# Secondmate charters never take it.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -445,11 +450,20 @@ if [ "$KIND" != secondmate ] && { [ -e "$BRIEF_INCLUDE_FILE" ] || [ -L "$BRIEF_I
 fi
 
 # Append the include as the last section of a ship or scout scaffold.
+IFS= read -r -d '' BRIEF_INCLUDE_PRECEDENCE <<'EOF' || true
+These are this home's standing additions.
+Where one conflicts with a general working rule elsewhere in this brief, such as a tool choice, when to stop or ask, or which state word a wait uses, follow the addition.
+An addition can add to these but never overrides them:
+- any `# Task` section and the worktree isolation check;
+- what the Definition of done requires you to deliver, and the condition for reporting `done`;
+- the status line's command and format, the inbox acknowledgement, and who answers a gate finding;
+- the decision a destructive action needs, the limits on pushing, merging, and publishing, and the shared-infrastructure rule.
+EOF
 append_brief_include() {
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
   printf '\n%s\n%s\n%s\n' \
     '# Home brief additions' \
-    "These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts." \
+    "$BRIEF_INCLUDE_PRECEDENCE" \
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 
@@ -693,6 +707,15 @@ IFS= read -r -d '' SHARED_INFRA_RULE <<'EOF' || true
 EOF
 SHARED_INFRA_RULE=${SHARED_INFRA_RULE%$'\n'}
 
+# One shared string keeps the ship and scout obstacle rule identical. The rule
+# puts the blocked line after the remaining work because config/wait-no-turns
+# ends the turn at a blocked line.
+IFS= read -r -d '' SHARED_OBSTACLE_RULE <<'EOF' || true
+5. Diagnose an obstacle before you report it: read the error, then fix its cause or take another path these rules allow.
+   If the same obstacle still stops you after a second attempt, finish every part of the task that does not depend on it, then append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
+EOF
+SHARED_OBSTACLE_RULE=${SHARED_OBSTACLE_RULE%$'\n'}
+
 # One shared string keeps the ship and scout tool-gap rule identical. The line
 # shape is an informational note keyed per tool, so the classifier never treats
 # it as a decision or blocker and the drain groups it per tool; bin/fm-classify-lib.sh
@@ -758,7 +781,7 @@ The report is the only thing that survives, so anything worth keeping must be in
    https:// URL exactly as the forge printed it, never a bare number such as "PR 108"; firstmate
    copies that URL from your line rather than assembling one.
 $CREWMATE_PAUSE_INSTRUCTIONS
-5. If you hit the same obstacle twice, append \`blocked [at=<epoch>]: {why}\` and stop; firstmate will help.
+$SHARED_OBSTACLE_RULE
 6. If a decision belongs to a human (product choices, destructive actions),
    append \`needs-decision [at=<epoch>]: {summary of options}\` and stop. Firstmate will reply with the decision.
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
@@ -844,7 +867,7 @@ $RULE1
    A mid-task \`working:\` line (including setup complete) is nonterminal: do not end the
    turn after it; continue the same stage until a defined \`done:\` gate under Definition of done.
 $CREWMATE_PAUSE_INSTRUCTIONS
-5. If you hit the same obstacle twice, append \`blocked [at=<epoch>]: {why}\` and stop; firstmate will help.
+$SHARED_OBSTACLE_RULE
 6. If a decision belongs above the implementation worker (product choices, destructive actions),
    append \`needs-decision [at=<epoch>]: {summary of options}\` and stop. Firstmate will reply with the decision.
 $ASK_USER_BLOCK
