@@ -507,6 +507,7 @@ fm-pi-bash-timeout.test.sh pure-contract-unit
 fm-self-repo-role.test.sh pure-contract-unit
 fm-stat-shadowing.test.sh pure-contract-unit
 fm-test-run-fork-families.test.sh pure-contract-unit
+fm-worker-guard.test.sh pure-contract-unit
 fm-herdr-groups.test.sh watcher-wake-lock
 fm-osc7501.test.sh watcher-wake-lock
 fm-primary-doorbell.test.sh watcher-wake-lock
@@ -529,6 +530,7 @@ fm-session-lock-ps-denied.test.sh session-bootstrap
 fm-startup-growth-check.test.sh session-bootstrap
 fm-tasks-axi.test.sh session-bootstrap
 fm-tool-gaps.test.sh session-bootstrap
+fm-kiro-worker-guard-live-e2e.test.sh live-harness-optin
 fm-opencode-abs-cwd-rail-live-e2e.test.sh live-harness-optin
 fm-supervision-host-herdr-live-e2e.test.sh live-harness-optin
 fm-warm-compact-herdr-live-e2e.test.sh live-harness-optin
@@ -717,6 +719,7 @@ tests/fm-kirocrew-harness.test.sh 15000
 tests/fm-provider-limit-signals-live-e2e.test.sh 50
 tests/fm-spawn-worker-memory-scope.test.sh 27900
 tests/fm-worker-boot.test.sh 20000
+tests/fm-worker-guard.test.sh 5300
 tests/fm-worker-memory-scope.test.sh 300
 tests/fm-worker-shell-live-e2e.test.sh 50
 tests/fm-backlog-pruner.test.sh 3306
@@ -729,6 +732,7 @@ tests/fm-kiro-primary-live-e2e.test.sh 189
 tests/fm-kiro-resume-live-e2e.test.sh 192
 tests/fm-kiro-supervision-host-live-e2e.test.sh 188
 tests/fm-kiro-worker-background-pretool-check.test.sh 901
+tests/fm-kiro-worker-guard-live-e2e.test.sh 50
 tests/fm-live-alert-scout.test.sh 1803
 tests/fm-merge-authority-lib.test.sh 4836
 tests/fm-pi-bash-timeout.test.sh 1486

@@ -437,6 +437,70 @@ test_kiro_pretool_denies_a_backgrounded_worker_command() {
   pass "Kiro PreToolUse denies a self-detaching worker command before recording progress"
 }
 
+# A ship's PreToolUse refuses a tool call that names a credential file of its
+# home or kills processes broadly, in its own session and in a sub-agent's,
+# while a second mate keeps its access. A guard that cannot run refuses the call
+# and reports the ship's own session once.
+test_kiro_pretool_worker_guard_refuses_credentials_and_broad_kills() {
+  local id rec guard_state kh hook gen rc out fx worker oracle secret broken
+  id="kiro-guard-z10-$$"
+  rec=$(make_kiro_spawn_case guard "$id")
+  read_kiro_spawn_record "$rec"
+  run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto >/dev/null 2>&1
+  guard_state="$HOME_DIR/state"
+  kh="$guard_state/$id.kiro-home"
+  hook="$ROOT/bin/fm-kiro-turnend-hook.sh"
+  gen=$(cat "$guard_state/$id.busy-gen" 2>/dev/null) || fail "Kiro spawn did not arm a busy generation"
+  secret="$HOME_DIR/config/prod-db.env"
+  printf 'DATABASE_URL=postgres://prod\n' > "$secret"
+  fx="$ROOT/tests/fixtures/kiro-3.10.0-subagent"
+  worker=sess_3b32f0ef-4cb0-4186-b012-73471dbb793c
+  oracle=sess_36e2a9c6-4950-417b-8f0c-e9b9fb86c548
+  cp -R "$fx/kiro-home/sessions" "$kh/" || fail "could not seed the kiro-cli 3.10.0 session records"
+  printf '%s read_file\n' "$worker" > "$kh/.fm-kiro-tools-ok"
+  drive_kiro_guard() {  # <session> <tool> <tool-input-json> [<dir to put first on PATH>]
+    printf '{"session_id":"%s","hook_event_name":"PreToolUse","cwd":"%s","tool_name":"%s","tool_input":%s}\n' "$1" "$WT_DIR" "$2" "$3" |
+      (cd "$WT_DIR" && env FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$guard_state" \
+        KIRO_HOME="$kh" KIRO_WORKSPACE_ROOT="$WT_DIR" \
+        FM_KIRO_TASK_ID="$id" FM_KIRO_STATE="$guard_state" FM_KIRO_BUSY_GEN="$gen" \
+        KIRO_DUMP_REQUESTS=1 PATH="${4:+$4:}$FAKEBIN_DIR:$BASE_PATH" bash "$hook") 2>&1
+  }
+
+  : > "$guard_state/$id.status"
+  rm -f "$guard_state/$id.progress"
+  out=$(drive_kiro_guard "$worker" read_file "{\"path\":\"$secret\"}"); rc=$?
+  [ "$rc" -eq 2 ] || fail "a ship's read of its home's credential file must be refused, got exit $rc: $out"
+  assert_contains "$out" "names $secret, a Firstmate credential file" "the refusal must name the file"
+  assert_absent "$guard_state/$id.progress" "a refused call must not record progress for work that never ran"
+  out=$(drive_kiro_guard "$worker" execute_bash '{"command":"pkill -f leitor-cego.sh"}'); rc=$?
+  [ "$rc" -eq 2 ] || fail "a ship's pkill must be refused, got exit $rc: $out"
+  assert_contains "$out" "kills processes by name, pattern, or port" "the refusal must name the broad kill"
+  out=$(drive_kiro_guard "$oracle" read_file "{\"path\":\"$secret\"}"); rc=$?
+  [ "$rc" -eq 2 ] || fail "the ship's sub-agent must be refused the same read, got exit $rc: $out"
+  out=$(drive_kiro_guard "$worker" execute_bash '{"command":"make test"}'); rc=$?
+  [ "$rc" -eq 0 ] || fail "an ordinary ship command must still run, got exit $rc: $out"
+  [ ! -s "$guard_state/$id.status" ] || fail "a refusal is the worker's to act on and must not write its status: $(cat "$guard_state/$id.status")"
+
+  broken="$CASE_DIR/broken-node"
+  mkdir -p "$broken"
+  printf '#!/bin/sh\nexit 1\n' > "$broken/node"
+  chmod +x "$broken/node"
+  out=$(drive_kiro_guard "$worker" execute_bash '{"command":"make test"}' "$broken"); rc=$?
+  [ "$rc" -eq 2 ] || fail "a ship whose guard cannot run must be refused, got exit $rc: $out"
+  assert_contains "$out" "the worker guard policy failed" "the refusal must say why the guard could not run"
+  drive_kiro_guard "$worker" execute_bash '{"command":"make test"}' "$broken" >/dev/null
+  drive_kiro_guard "$oracle" execute_bash '{"command":"make test"}' "$broken" >/dev/null
+  [ "$(grep -c '^blocked' "$guard_state/$id.status")" -eq 1 ] \
+    || fail "a guard that cannot run must report the ship's own session once: $(cat "$guard_state/$id.status")"
+  assert_contains "$(cat "$guard_state/$id.status")" "kiro worker session $worker stopped: [worker-guard] the worker guard policy failed" \
+    "firstmate must be told why the ship stopped"
+
+  printf 'kind=secondmate\n' >> "$guard_state/$id.meta"
+  out=$(drive_kiro_guard "$worker" read_file "{\"path\":\"$secret\"}"); rc=$?
+  [ "$rc" -eq 0 ] || fail "a second mate's read of its home's credential file must run, got exit $rc: $out"
+  pass "Kiro PreToolUse refuses a ship's and its sub-agent's credential read and broad kill, and a second mate keeps its access"
+}
+
 # A V3 ship runs on Kiro's default agent, and its first tool call checks the
 # tool list Kiro actually sent the model against the tools the worker cannot do
 # without. The list a generated agent of CLI aliases produced on kiro-cli 2.32.0
@@ -2441,6 +2505,7 @@ test_kiro_classify_dead_agent_outranks_a_busy_record
 test_kiro_semantic_busy_source_is_registered
 test_kiro_hooks_drive_semantic_busy_idle_and_progress
 test_kiro_pretool_denies_a_backgrounded_worker_command
+test_kiro_pretool_worker_guard_refuses_credentials_and_broad_kills
 test_kiro_worker_tool_check_stops_a_session_without_its_tools
 test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone
 test_kiro_pretool_delivers_a_steer_mid_turn_exactly_once
