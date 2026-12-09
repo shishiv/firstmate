@@ -201,6 +201,49 @@ ok - kiro-cli 3.5.0 still throws both dead-agent messages fm_busy_kiro_agent_exi
 FM_TEST_COMPLETE
 ```
 
+### Kiro remote second mate on Linux, 2026-12-09
+
+Verified on 2026-12-09 against kiro-cli 3.10.0, and the same day against 3.8.2, on an Ubuntu 24.04 x86_64 host with Herdr 0.9.5, driven from a Linux primary.
+The primary was a marked lab home (`bin/fm-lab-home.sh create`), the host held a lab code root and the remote home, and the second mate ran on `claude-sonnet-5.5` with effort `low`.
+The remote home's own `config/kiro-account` pinned the Kiro data root that holds the host account's login.
+With kiro-cli as the only agent CLI on that host, the readiness check reported:
+
+```text
+$ bin/fm-on.sh <id> fm-remote-doctor.sh
+required harness=kiro-cli:/home/<user>/.local/bin/kiro-cli
+```
+
+The cells ran:
+
+```sh
+bin/fm-remote-home-seed.sh <id> <host> <remote-root> <remote-home> --no-projects
+printf '%s\n' <data-root> > <remote-home>/config/kiro-account    # on the host
+bin/fm-spawn.sh <id> --secondmate                                 # config/secondmate-harness: kiro-cli claude-sonnet-5.5 low
+bin/fm-send.sh fm-<id> '<marked request>'
+bin/fm-remote-secondmate-relaunch.sh <id> kiro-cli claude-sonnet-5.5 low
+bin/fm-teardown.sh <id>
+```
+
+For recovery, the agent's process group was stopped on the host, and one liveness tick made the watcher's own calls: `fm_secondmate_liveness_probe <meta> <id> poll`, then `fm_secondmate_liveness_relaunch <meta> <id>`.
+Observed on 3.10.0:
+
+```text
+spawned <id> harness=kiro-cli kind=secondmate mode=secondmate yolo=off window=remote:<id> worktree=<remote-home> remote=<host> backend=herdr
+done [at=<epoch>]: corr=<corr> uname -n=<host>; kiro-cli --version=kiro-cli 3.10.0; whoami Email=<pinned account>; bin/fm-harness.sh=kiro-cli
+relaunched <id> harness=kiro-cli from=kiro-cli model=claude-sonnet-5.5 effort=low backend=herdr endpoint=<session>:w1:p2 worktree=<remote-home>
+probe: status=relaunchable state=dead cause=remote endpoint dead on its configured host where=host=<host>
+spawned <id> harness=kiro-cli kind=secondmate mode=secondmate yolo=off window=remote:<id> worktree=<remote-home> remote=<host> backend=herdr
+teardown <id> complete (remote <host>:<remote-home>)
+```
+
+The launched, relaunched, and recovered agent processes each ran the 3.10.0 executable with `XDG_DATA_HOME` set to the pinned data root.
+Each incarnation read its charter, checked its inbox, and went idle, and its tool calls ran, so the worker tool check passed.
+On 3.8.2 the recovered session's `.fm-kiro-tools-ok` listed `execute_bash,fs_write,invoke_sub_agent,load_resource,read_file,str_replace,tool_call,web_fetch`.
+After the launch, the relaunch, and the recovery, a marked request was moved to `handled/` and answered with one correlated line in the remote `state/parent-replies.status`.
+The parent's reply source mirrored each answer into its own `state/<id>.status`, and each pending request recorded `phase=resolved` and `resolved_via=status`.
+Retirement closed the mate's workspace, removed the remote home, and left no task temporary directory on the host.
+`tests/fm-remote-secondmate-kiro.test.sh` is the portable regression for the remote gates, the pinned account, its logged-out refusal, and retirement; repeat the commands above after a kiro-cli or Herdr upgrade to refresh this record.
+
 ## Polytoken worker lifecycle
 
 Verified on 2026-10-14 with Polytoken 0.9.0 on macOS arm64 using the tmux worker path.
