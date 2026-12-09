@@ -518,6 +518,8 @@ test_kiro_worker_tool_check_stops_a_session_without_its_tools() {
   gen=$(cat "$state/$id.busy-gen" 2>/dev/null) || fail "Kiro spawn did not arm a busy generation"
   assert_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md")" "Call invoke_sub_agent with name firstmate-oracle-$id" \
     "a Kiro ship's launch brief must carry its oracle rule"
+  assert_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md")" "# Kiro turn limit" \
+    "a Kiro ship's launch brief must tell it about Kiro's turn limit"
 
   write_kiro_request() {  # <session> <tool>...
     local session=$1 tools
@@ -1794,6 +1796,7 @@ test_kiro_v3_workers_consult_a_read_only_opus_oracle_and_nobody_else_does() {
       *"hard architecture question"*"never for routine coding"*"Call invoke_sub_agent with name firstmate-oracle-$id "*) ;;
       *) fail "a $kind worker's launch brief section must carry the oracle rule naming its oracle agent: $section" ;;
     esac
+    assert_contains "$section" "# Kiro turn limit" "a $kind worker's launch brief must tell it about Kiro's turn limit"
     [ -f "$oracle" ] && [ ! -L "$oracle" ] || fail "a $kind worker's oracle must be a regular project copy"
     cmp -s "$oracle" "$kh/project/.kiro/agents/firstmate-oracle-$id.json" \
       || fail "the $kind oracle copy must match its isolated-home payload"
@@ -1816,7 +1819,7 @@ test_kiro_v3_workers_consult_a_read_only_opus_oracle_and_nobody_else_does() {
     fm_kiro_install_v3_project_config "$ws" "$id" "$kh" $kind || fail "install without an oracle failed (kind='$kind')"
     assert_absent "$ws/.kiro/agents/firstmate-oracle-$id.json" "kind '$kind' must not receive an oracle"
     assert_absent "$ws/.kiro/agents/firstmate-kiro-$id.json" "kind '$kind' runs on Kiro's default agent and must get no generated agent"
-    [ -z "$(fm_kiro_worker_brief_section "$id" "$kind")" ] || fail "kind '$kind' must not be told about an oracle"
+    [ -z "$(fm_kiro_worker_brief_section "$id" "$kind")" ] || fail "kind '$kind' must not be told about an oracle or the worker turn limit"
     ! grep -qx invoke_sub_agent "$kh/.fm-kiro-required-tools" 2>/dev/null \
       || fail "kind '$kind' has no oracle, so its tool check must not require the sub-agent tool"
   done
@@ -1832,8 +1835,9 @@ test_kiro_v3_workers_consult_a_read_only_opus_oracle_and_nobody_else_does() {
     assert_absent "$ws/.kiro/agents/firstmate-kiro-$id.json" "an off home's $kind worker still runs on Kiro's default agent"
     ! grep -qx invoke_sub_agent "$kh/.fm-kiro-required-tools" \
       || fail "an off home's $kind worker must not require the sub-agent tool"
-    [ -z "$(fm_kiro_worker_brief_section "$id" "$kind" "$TMP_ROOT/oracle-off-config")" ] \
-      || fail "an off home's $kind worker must carry no oracle rule"
+    section=$(fm_kiro_worker_brief_section "$id" "$kind" "$TMP_ROOT/oracle-off-config")
+    assert_not_contains "$section" "# Kiro oracle" "an off home's $kind worker must carry no oracle rule"
+    assert_contains "$section" "# Kiro turn limit" "an off home's $kind worker must still be told about Kiro's turn limit"
   done
   printf 'on\n' >"$TMP_ROOT/oracle-off-config/kiro-oracle"
   rm -rf "$ws" "$kh"; mkdir -p "$ws" "$kh"
@@ -1930,6 +1934,7 @@ test_kiro_secondmate_uses_v3_project_scope_and_isolated_home() {
   [ "$(paste -sd' ' - < "$HOME_DIR/state/$id.kiro-home/.fm-kiro-required-tools")" = "read_file fs_write execute_bash" ] \
     || fail "a secondmate's KIRO_HOME must list the tools its worker tool check requires"
   assert_not_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md" 2>/dev/null)" "# Kiro oracle" "a secondmate must not be told about an oracle"
+  assert_not_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md" 2>/dev/null)" "# Kiro turn limit" "a secondmate is not resumed at Kiro's turn limit, so its brief must not promise it"
   assert_grep '"chat.enableKnowledge": false'     "$HOME_DIR/state/$id.kiro-home/settings/cli.json"     "secondmate Kiro home did not disable knowledge"
   assert_grep 'kind=secondmate' "$HOME_DIR/state/$id.meta"     "successful Kiro launch did not record secondmate kind"
   pass "fm-spawn: a Kiro secondmate runs on the default agent with its hooks, tool check, and a knowledge-disabled home"

@@ -357,19 +357,32 @@ fm_kiro_required_tools_path() {  # <kiro-home>
   printf '%s/.fm-kiro-required-tools' "${1%/}"
 }
 
-# The worker rule, carried in a ship or scout worker's launch brief: the one
-# Kiro-specific worker guidance surface.
+# The worker rules, carried in a ship or scout worker's launch brief by
+# fm_kiro_worker_brief_section, the one Kiro-specific worker guidance surface.
 fm_kiro_oracle_rule() {  # <oracle-agent-name>
   printf 'Consult the oracle only for a hard architecture question (module or owner boundaries, cross-subsystem design, concurrency or migration shape), never for routine coding. Call invoke_sub_agent with name %s and a self-contained question. The oracle only advises: you keep the decision and the work.' "$1"
 }
 
-# The launch-brief section a Kiro ship or scout worker receives after its role
-# contract. It prints nothing when the worker has no oracle.
+# bin/fm-watch.sh's kiro_turn_limit_tick sends the resume this rule promises.
+fm_kiro_turn_limit_rule() {
+  printf '%s\n' \
+    'Kiro ends a turn after a fixed number of model requests, even in the middle of a task, and Firstmate supervision then sends you a short message to continue in a new turn.' \
+    'After repeated stops with no new commit or status line in between, supervision stops resuming you and treats you as stuck.' \
+    'Before each long step, leave the work resumable: commit each change that works, append a status line when a phase changes, and keep a short note of the next step with your proof and scratch output.' \
+    'When a message says your turn stopped at that limit, check git status and git log against the task and continue from there.'
+}
+
+# The launch-brief sections a Kiro ship or scout worker receives after its role
+# contract: the oracle rule when the worker has an oracle, then the turn limit.
+# It prints nothing for any other kind.
 fm_kiro_worker_brief_section() {  # <task-id> <kind> [<config-dir>]
   local oracle
-  fm_kiro_kind_consults_oracle "${2:-}" "${3:-}" || return 0
-  oracle=$(fm_kiro_v3_oracle_name "$1") || return 1
-  printf '# Kiro oracle\n%s\n' "$(fm_kiro_oracle_rule "$oracle")"
+  case "${2:-}" in ship|scout) ;; *) return 0 ;; esac
+  if fm_kiro_kind_consults_oracle "$2" "${3:-}"; then
+    oracle=$(fm_kiro_v3_oracle_name "$1") || return 1
+    printf '# Kiro oracle\n%s\n' "$(fm_kiro_oracle_rule "$oracle")"
+  fi
+  printf '# Kiro turn limit\n%s\n' "$(fm_kiro_turn_limit_rule)"
 }
 
 fm_kiro_install_v3_project_config() {  # <workspace> <task-id> <kiro-home> [<kind> [<config-dir>]]
