@@ -534,6 +534,7 @@ fm-tool-gaps.test.sh session-bootstrap
 fm-kiro-worker-guard-live-e2e.test.sh live-harness-optin
 fm-opencode-abs-cwd-rail-live-e2e.test.sh live-harness-optin
 fm-kiro-credits-live-e2e.test.sh live-harness-optin
+fm-kiro-turn-limit-live-e2e.test.sh live-harness-optin
 fm-supervision-host-herdr-live-e2e.test.sh live-harness-optin
 fm-warm-compact-herdr-live-e2e.test.sh live-harness-optin
 fm-fleet-ledger.test.sh backend-dispatch
@@ -729,6 +730,7 @@ tests/fm-codex-account-quota.test.sh 994
 tests/fm-kiro-afk-host-live-e2e.test.sh 190
 tests/fm-kiro-agent-exit-live-e2e.test.sh 50
 tests/fm-kiro-subagent-live-e2e.test.sh 50
+tests/fm-kiro-turn-limit-live-e2e.test.sh 50
 tests/fm-kiro-host-mirror-live-e2e.test.sh 189
 tests/fm-kiro-primary-live-e2e.test.sh 189
 tests/fm-kiro-resume-live-e2e.test.sh 192

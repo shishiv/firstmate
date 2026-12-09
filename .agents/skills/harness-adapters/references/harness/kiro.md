@@ -63,7 +63,8 @@ Both go through `fm_kiro_retire_task_home` in `../../../../../bin/fm-kiro-lib.sh
 A ship or scout worker can ask one hard architecture question of a read-only Opus advisor through Kiro's V3 sub-agent tool (`invoke_sub_agent`, verified on 2.29.0).
 Its `name` argument selects a workspace agent by agent-file name, so `../../../../../bin/fm-kiro-lib.sh` installs `firstmate-oracle-<id>`, as a regular copy under `KIRO_HOME/project/.kiro/agents` and the worktree's `.kiro/agents`; `../../../../../bin/fm-spawn.sh` excludes it from git and `../../../../../bin/fm-teardown.sh` removes it with the task hooks.
 The default agent reaches it (verified on 2.32.0).
-The rule that tells the worker when to consult it rides in a `# Kiro oracle` section of the worker's launch brief, the one Kiro-specific worker guidance surface.
+The rule that tells the worker when to consult it rides in a `# Kiro oracle` section of the worker's launch brief.
+`fm_kiro_worker_brief_section` in `../../../../../bin/fm-kiro-lib.sh` renders that section and the `# Kiro turn limit` one, the only Kiro-specific worker guidance.
 The oracle runs on `claude-opus-5.5` and names V3 tool ids (`read_file`, `list_directory`, `file_search`, `grep_search`, `code`, `web_fetch`, `remote_web_search`), because a sub-agent that listed the aliases `fs_read`, `grep`, and `glob` received none of them.
 It carries no write, shell, or sub-agent tool, and permission rules deny the `shell`, `fs_write`, and `subagent` capabilities on top, which hold under `-a`.
 A secondmate and the primary get no oracle.
@@ -94,6 +95,13 @@ Its interactive session on 2.22.1 is a contiguous four-frame run (`kiro-cli` -> 
 `fm_busy_kiro_tail_busy` matches the `Thinking... (esc to cancel)` and `Kiro is working` anchors (with the `FM_BUSY_KIRO_REGEX` override) as the fallback when no generation is recorded, and `fm_busy_classify` reports `unknown kiro-regex` rather than idle when they are absent, because a long turn can scroll them out of the captured tail.
 `fm_busy_kiro_agent_exited` reads `KAS agent process exited unexpectedly` or `Kiro not initialized` in the last 12 non-blank rows of the tail, and `fm_busy_classify` then reports `dead kiro-agent-exited` ahead of any record, because the hooks that close a turn run inside the agent and a dead agent leaves its `busy` record standing; `bin/fm-crew-state.sh` reads that as `unknown` and nothing relaunches the worker.
 The authoritative turn-end signal is the `stop` hook above, not this rendered fallback; `state/<id>.turn-ended` remains a wake notification for the watcher rather than current-state truth.
+
+## Turn limit
+
+kiro-cli 3.8.2 and 3.10.0 end a turn after 300 model requests, the chat agent's fixed iteration limit, whether or not the work is done, and the TUI then shows `The turn stopped at its execution limit`.
+The `Stop` hook fires first and its payload names no stop reason; Kiro then writes that turn's `turn_end` record with `stopReason` `max_turn_requests` to `KIRO_HOME/sessions/<workspace-hash>/<session>/messages.jsonl`, and a `{"decision":"block"}` reply does not continue a turn at that limit, so only a new prompt resumes it ([verification](../../../../../docs/verification/runtime-backends.md#kiro-turn-limit-2026-12-09)).
+`kiro_turn_limit_tick` in `../../../../../bin/fm-watch.sh` reads that record after each ship or scout turn end, steers the worker to continue, and escalates a repeat with no new commit or status line as a stuck worker; its header's `check: worker <id> stopped at Kiro's turn limit ...` entries own the outcomes.
+The `# Kiro turn limit` section of the worker's launch brief tells the worker the limit exists and to keep its work resumable.
 
 ## Primary integration
 
