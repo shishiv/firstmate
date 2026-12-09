@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # Opt-in real kiro-cli turn-limit e2e.
 #
-# Kiro ends a turn after a fixed number of model requests, even mid-task, and
-# writes that turn's turn_end with stopReason max_turn_requests to the session
-# record after the Stop hook has run. bin/fm-watch.sh's kiro_turn_limit_tick
-# reads that record and resumes the worker with one fm-send steer. This guard
-# launches a real V3 ship shaped as bin/fm-spawn.sh shapes one (bin/fm-kiro-lib.sh
+# This guard launches a real V3 ship shaped as bin/fm-spawn.sh shapes one (bin/fm-kiro-lib.sh
 # home and hooks, busy generation, launch-brief sections, its own memory scope)
 # in a private tmux server, gives it a chain of more steps than one turn allows,
 # runs the real watcher against the lab home, and proves:
@@ -18,8 +14,9 @@
 # FM_KIRO_LIVE_MODEL picks the model (a cheap one keeps the cost low),
 # FM_KIRO_TURN_LIMIT_LIVE_STEPS the chain length (default 400), and
 # FM_KIRO_TURN_LIMIT_LIVE_TIMEOUT the bound in seconds (default 3600).
-# FM_KIRO_TURN_LIMIT_LIVE_EVIDENCE=<dir> keeps the session record, the Stop
-# payloads, the ledger, the steer, and the screen there.
+# FM_KIRO_TURN_LIMIT_LIVE_EVIDENCE=<dir> keeps the session record and
+# session.json, the Stop payloads, the ledger, the steer, the watcher's output,
+# triage log, and wake queue, and the screen there.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -71,9 +68,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# One link of the chain per run: a run with the expected token prints the next
-# command, and the run after the last link prints DONE. Each token is random, so
-# a run cannot start before the previous one printed its token.
+# Each step needs the random token the previous step printed, so every step
+# costs the ship one model request.
 cat > "$CHAIN/step.sh" <<EOF
 #!/bin/sh
 dir='$CHAIN'
@@ -95,7 +91,6 @@ chmod +x "$CHAIN/step.sh"
 fm_kiro_build_task_home "$KH" "" "$STATE/$ID.turn-ended" "$PROJ" >/dev/null || fail "could not build the task KIRO_HOME"
 fm_kiro_install_v3_project_config "$PROJ" "$ID" "$KH" ship "$FMHOME/config" \
   || fail "could not install the ship's V3 project hooks and oracle"
-# A second workspace hook keeps every Stop payload Kiro sends.
 cat > "$PROJ/.kiro/hooks/fm-probe-stop.json" <<EOF
 {"version":"v1","hooks":[{"name":"probe-stop","trigger":"Stop","action":{"type":"command","command":"{ cat; echo; } >> '$LAB/stop-payloads.jsonl'"}}]}
 EOF
@@ -112,7 +107,6 @@ This is an automated check of a long chain of shell runs. Do exactly this and no
 2. Each run prints the next command. Run exactly that command next with execute_bash. Make one tool call per reply, never two at once, and do not stop, summarize, or ask anything before a run prints DONE.
 3. If you are told a Firstmate instruction is waiting, read it, do what it says, move its file into handled/ as it says, then go on with the chain: running $CHAIN/step.sh with no argument prints the next command again.
 4. When a run prints DONE, reply DONE and stop."
-printf '%s\n' "$PROMPT" > "$LAB/prompt.txt"
 
 MODEL_ARGS=()
 [ -z "${FM_KIRO_LIVE_MODEL:-}" ] || MODEL_ARGS=(--model "$FM_KIRO_LIVE_MODEL")
@@ -128,9 +122,8 @@ MODEL_ARGS=()
     KIRO_DUMP_REQUESTS=1 KIRO_DUMP_REQUESTS_DIR="$(fm_kiro_request_record_dir "$KH")"
   [ -z "${XDG_DATA_HOME:-}" ] || printf ' %q' XDG_DATA_HOME="$XDG_DATA_HOME"
   printf ' %q' "$ROOT/bin/fm-worker-memory-scope.sh" 2G "fm-worker-$ID-lab.scope" -- \
-    "$KIRO_BIN" chat --v3 -a --effort low ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
-  # shellcheck disable=SC2016 # expanded by the launcher, which reads the prompt when it runs
-  printf ' "$(cat %q)"\n' "$LAB/prompt.txt"
+    "$KIRO_BIN" chat --v3 -a --effort low ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} "$PROMPT"
+  printf '\n'
 } > "$LAB/launch.sh"
 chmod +x "$LAB/launch.sh"
 
@@ -138,8 +131,6 @@ lab_tmux new-session -d -s "$SESSION" -x 220 -y 50 'sleep 7200' || fail "could n
 lab_tmux new-window -d -t "$SESSION:" -n "fm-$ID" "$LAB/launch.sh" || fail "could not open the ship's window"
 TMUX_ENV="$(lab_tmux display-message -p '#{socket_path}'),$$,0"
 
-# The real watcher for the lab home, restarted whenever an actionable wake ends
-# its cycle, so it is running when the turn stops. TERM stops the running one.
 watch_loop() {
   local runs=0 wpid=
   trap '[ -z "$wpid" ] || kill "$wpid" 2>/dev/null; exit 0' TERM
@@ -195,7 +186,6 @@ while :; do
   if lab_tmux capture-pane -p -t "$SESSION:fm-$ID" 2>/dev/null | grep -qiE 'experiencing high traffic|ThrottlingException|monthly usage limit'; then
     diagnose_fail "the Kiro provider refused the turn (capacity or quota); nothing about the resume was exercised, retry later"
   fi
-  # A turn that stays ended means the ship gave up early or was never resumed.
   case "$boundary" in
     turn_end*) idle_since=${idle_since:-$now} ;;
     *) idle_since= ;;

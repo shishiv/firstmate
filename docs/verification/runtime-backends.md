@@ -365,7 +365,7 @@ Kiro wrote the turn's end to `KIRO_HOME/sessions/<workspace-hash>/<session>/mess
 The watcher's `kiro_turn_limit_tick` wrote its resume steer at 11:05:25Z, the doorbell started the ship's next turn at 11:05:26Z, the ship acknowledged the steer, and that turn finished the chain with `stopReason` `end_turn` after 104 more model requests.
 In the same bundle the chat agent's stop router ends a turn at that limit even when a Stop hook asks to continue, so only a new prompt resumes it.
 The run took 14 minutes and 20.8 credits.
-`tests/fixtures/kiro-3.10.0-turn-limit` holds that run's records around the stop, trimmed to the fields the watcher reads, and `tests/fm-wake-queue.test.sh` replays them.
+`tests/fixtures/kiro-3.10.0-turn-limit` holds that run's records around the stop, with each record's content, arguments, and values removed, and `tests/fm-wake-queue.test.sh` replays them.
 The live guard refreshes this record after a kiro-cli upgrade; a `TMPDIR` on disk keeps the engine Kiro unpacks into the lab's `KIRO_HOME` out of a tmpfs `/tmp`:
 
 ```sh

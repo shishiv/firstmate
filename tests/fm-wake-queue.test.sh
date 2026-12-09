@@ -3975,16 +3975,12 @@ test_kiro_stopped_session_is_left_alone_when_unsafe_or_superseded() {
   pass "watch kiro: a missing worktree escalates, a superseded stop or a secondmate is untouched, and a failed relaunch reports"
 }
 
-# A Kiro ship case for kiro_turn_limit_tick: the ship's own session record is a
-# real kiro-cli 3.10.0 turn that stopped at Kiro's turn limit
-# (tests/fixtures/kiro-3.10.0-turn-limit, trimmed to the records around the
-# stop), its turn-end marker carries the Stop hook's time, and a fake fm-send
-# records each steer.
 KIRO_TL_FX="$ROOT/tests/fixtures/kiro-3.10.0-turn-limit"
 KIRO_TL_SESSION=sess_acb06c61-2046-4caf-990a-f8df217a8bd6
 KIRO_TL_BUCKET=f59f08f9cd80810e
 KIRO_TL_TURN=3a5a4c94-6166-4a94-aae1-91bba67a687d
-KIRO_TL_STOP_EPOCH=1796814317  # 2026-12-09T11:05:17Z, the Stop hook's second
+KIRO_TL_STOP_EPOCH=$(jq -r 'select(.payload.name == "firstmate-stop") | .timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' \
+  "$KIRO_TL_FX/kiro-home/sessions/$KIRO_TL_BUCKET/$KIRO_TL_SESSION/messages.jsonl")
 make_kiro_turn_limit_case() {  # <name> [kind]
   local dir fakebin
   dir="$TMP_ROOT/$1"
@@ -4019,26 +4015,18 @@ kiro_tl_record() {  # <dir>
   printf '%s/state/k1.kiro-home/sessions/%s/%s/messages.jsonl' "$1" "$KIRO_TL_BUCKET" "$KIRO_TL_SESSION"
 }
 
-# One more turn of the ship, recorded the way kiro-cli 3.10.0 records one. The
-# Stop hook's turn-end marker comes first, as it does live, in a second of its
-# own so the watcher reads it as a new turn end.
-kiro_tl_next_turn() {  # <dir> <turn-id> [<stop-reason>|start-only]
-  local record ts
-  record=$(kiro_tl_record "$1")
-  sleep 1
-  touch "$1/state/k1.turn-ended"
-  ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-  printf '{"id":"%s-turn-start","timestamp":"%s","payload":{"type":"turn_start","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' \
-    "$2" "$ts" "$2" "$2" >> "$record"
-  [ "${3:-max_turn_requests}" != start-only ] || return 0
+kiro_tl_append_end() {  # <dir> <turn-id> [<stop-reason>]
   printf '{"id":"%s-turn-end","timestamp":"%s","payload":{"type":"turn_end","stopReason":"%s","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' \
-    "$2" "$ts" "${3:-max_turn_requests}" "$2" "$2" >> "$record"
+    "$2" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "${3:-max_turn_requests}" "$2" "$2" >> "$(kiro_tl_record "$1")"
 }
 
-# The end of a turn whose Stop hook already ran, landing after it as it does live.
-kiro_tl_append_end() {  # <dir> <turn-id>
-  printf '{"id":"%s-turn-end","timestamp":"%s","payload":{"type":"turn_end","stopReason":"max_turn_requests","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' \
+# The Stop hook touches the turn-end marker before Kiro records the turn.
+kiro_tl_next_turn() {  # <dir> <turn-id> [<stop-reason>|start-only]
+  sleep 1  # the watcher's turn-end signature has whole-second resolution
+  touch "$1/state/k1.turn-ended"
+  printf '{"id":"%s-turn-start","timestamp":"%s","payload":{"type":"turn_start","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' \
     "$2" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$2" "$2" >> "$(kiro_tl_record "$1")"
+  [ "${3:-max_turn_requests}" = start-only ] || kiro_tl_append_end "$1" "$2" "${3:-max_turn_requests}"
 }
 
 run_kiro_turn_limit_leg() {  # <dir> <tag> [NAME=VALUE...]
@@ -4052,8 +4040,6 @@ run_kiro_turn_limit_leg() {  # <dir> <tag> [NAME=VALUE...]
   LIVENESS_PID=$!
 }
 
-# One watcher leg that ends its cycle on the turn-end notification or a check
-# wake, then the acknowledgement of what it queued.
 kiro_tl_leg() {  # <dir> <tag> [NAME=VALUE...]
   run_kiro_turn_limit_leg "$@"
   wait_for_exit "$LIVENESS_PID" 300 || fail "the watcher leg $2 did not end its cycle: $(cat "$1/watch-$2.out" "$1/watch-$2.err")"
@@ -4080,21 +4066,17 @@ test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
     || fail "the resume must be recorded against the stopped turn: $(cat "$ledger")"
   ! grep -q 'kiro-turn-limit' "$state/.wake-queue" 2>/dev/null || fail "a resume must not wake firstmate: $(cat "$state/.wake-queue")"
 
-  # A watcher that reads the same stop again, as after a restart, never
-  # resumes it twice.
   touch -d "@$((KIRO_TL_STOP_EPOCH - 10))" "$ledger"
   run_kiro_turn_limit_leg "$dir" again; pid=$LIVENESS_PID
   sleep 4
   kill_liveness_leg "$pid"
-  [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "an already resumed turn was resumed again: $(cat "$dir/send.log")"
+  [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a watcher reading an already resumed stop again resumed it twice: $(cat "$dir/send.log")"
   [ "$ledger" -nt "$state/k1.turn-ended" ] || fail "a re-read stop must be marked seen"
 
-  # A second stop with the same commit and last status line is resumed too.
   kiro_tl_next_turn "$dir" turn-2
   kiro_tl_leg "$dir" second
-  [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "a second limit stop must be resumed: $(cat "$dir/send.log")"
+  [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "a second limit stop with the same commit and status must still be resumed: $(cat "$dir/send.log")"
 
-  # The third in a row with nothing new escalates instead of resuming forever.
   kiro_tl_next_turn "$dir" turn-3
   kiro_tl_leg "$dir" third
   grep -Fx "check: worker k1 stopped at Kiro's turn limit 3 times in a row with no new commit or status line; not resumed again - recover it as a stuck worker" \
@@ -4102,7 +4084,6 @@ test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
   [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "an escalated stop was resumed: $(cat "$dir/send.log")"
   awk -F '\t' '$3 == "turn-3" && $4 == "escalated"' "$ledger" | grep -q . || fail "the escalation must be recorded: $(cat "$ledger")"
 
-  # A new commit is progress: the next stop is resumed again.
   printf 'fix\n' > "$dir/wt/fix.txt"
   git -C "$dir/wt" add fix.txt
   git -C "$dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm fix
@@ -4113,10 +4094,8 @@ test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
   pass "watch kiro: a turn-limit stop read from the session record is resumed once per turn, and the third in a row without a commit or status escalates"
 }
 
-test_kiro_turn_limit_leaves_every_other_turn_end_alone() {
-  local dir state pid
-  # A turn that ended normally is only marked seen, even beside a sub-agent
-  # session that hit the limit.
+test_kiro_turn_limit_marks_a_normal_end_seen_beside_a_sub_agent_limit_stop() {
+  local dir state
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-normal)
   state="$dir/state"
   mkdir -p "$state/k1.kiro-home/sessions/$KIRO_TL_BUCKET/sess_subagent"
@@ -4126,26 +4105,32 @@ test_kiro_turn_limit_leaves_every_other_turn_end_alone() {
   [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a normal turn end or a sub-agent's limit stop was resumed: $(cat "$dir/send.log")"
   [ -e "$state/.kiro-turn-limit-k1" ] && [ ! -s "$state/.kiro-turn-limit-k1" ] \
     || fail "a normal turn end must be marked seen with no ledger row"
+  pass "watch kiro: a normal turn end is only marked seen, and a sub-agent session's limit stop is not the worker's"
+}
 
-  # A newer turn that already started after the stop needs no resume.
+test_kiro_turn_limit_leaves_a_stop_already_followed_by_a_new_turn() {
+  local dir
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-superseded)
   kiro_tl_next_turn "$dir" turn-started start-only
   kiro_tl_leg "$dir" superseded
   [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a stop already followed by a new turn was resumed: $(cat "$dir/send.log")"
+  pass "watch kiro: a stop already followed by a new turn is not resumed"
+}
 
-  # The Stop hook runs before Kiro records the turn's end. An end that lands
-  # while the watcher waits on it is resumed in that cycle.
+test_kiro_turn_limit_resumes_an_end_that_lands_while_it_waits() {
+  local dir pid
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-pending)
-  state="$dir/state"
-  touch "$state/k1.turn-ended"
+  touch "$dir/state/k1.turn-ended"
   run_kiro_turn_limit_leg "$dir" pending; pid=$LIVENESS_PID
   sleep 2
   kiro_tl_append_end "$dir" turn-late
   wait_for_exit "$pid" 300 || fail "the watcher did not end its cycle once the turn end landed: $(cat "$dir/watch-pending.out" "$dir/watch-pending.err")"
   [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a limit stop whose end landed during the wait must be resumed: $(cat "$dir/send.log" "$dir/watch-pending.out" 2>/dev/null)"
+  pass "watch kiro: a limit stop whose end lands after its Stop hook, while the watcher waits on it, is resumed"
+}
 
-  # An end still missing after the wait is not marked seen, so a later cycle
-  # resumes it once it lands.
+test_kiro_turn_limit_resumes_an_end_that_lands_on_a_later_cycle() {
+  local dir state
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-later)
   state="$dir/state"
   touch "$state/k1.turn-ended"
@@ -4155,8 +4140,11 @@ test_kiro_turn_limit_leaves_every_other_turn_end_alone() {
   kiro_tl_append_end "$dir" turn-later
   kiro_tl_leg "$dir" landed
   [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a limit stop whose end landed on a later cycle must be resumed: $(cat "$dir/send.log" 2>/dev/null)"
+  pass "watch kiro: a stop whose end is still missing is not marked seen, and a later cycle resumes it"
+}
 
-  # An open decision stays open across the resume.
+test_kiro_turn_limit_resume_keeps_an_open_decision_open() {
+  local dir
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-decision)
   printf 'needs-decision [key=api-shape] [at=%s]: pick the response shape\n' "$KIRO_TL_STOP_EPOCH" >> "$dir/state/k1.status"
   kiro_tl_leg "$dir" decision
@@ -4164,23 +4152,29 @@ test_kiro_turn_limit_leaves_every_other_turn_end_alone() {
     "FM_HOME=$dir |k1 |--keep-open |api-shape |"*"turn limit"*) ;;
     *) fail "the resume must keep the worker's open decision open: $(cat "$dir/send.log" 2>/dev/null)" ;;
   esac
+  pass "watch kiro: the turn-limit resume keeps the worker's open decision open"
+}
 
-  # A failed steer reports once.
+test_kiro_turn_limit_reports_a_failed_resume() {
+  local dir
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-failed)
   kiro_tl_leg "$dir" failed FM_FAKE_SEND_RC=3
   grep -F "check: worker k1 stopped at Kiro's turn limit, but its automatic resume failed (exit 3)" "$dir/watch-failed.out" >/dev/null \
     || fail "a failed resume must wake firstmate: $(cat "$dir/watch-failed.out" "$dir/watch-failed.err")"
   awk -F '\t' -v t="$KIRO_TL_TURN" '$3 == t && $4 == "failed"' "$dir/state/.kiro-turn-limit-k1" | grep -q . \
     || fail "the failed resume must be recorded: $(cat "$dir/state/.kiro-turn-limit-k1")"
+  pass "watch kiro: a failed turn-limit resume wakes firstmate and is recorded"
+}
 
-  # A secondmate is never touched.
+test_kiro_turn_limit_leaves_a_secondmate_alone() {
+  local dir pid
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-secondmate secondmate)
   run_kiro_turn_limit_leg "$dir" secondmate; pid=$LIVENESS_PID
   sleep 3
   kill_liveness_leg "$pid"
   [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a secondmate was resumed: $(cat "$dir/send.log")"
   [ ! -e "$dir/state/.kiro-turn-limit-k1" ] || fail "a secondmate's turn end was ledgered"
-  pass "watch kiro: a normal end, a sub-agent's or superseded stop, and a secondmate are untouched; a late end is resumed; a failed steer reports"
+  pass "watch kiro: a secondmate's turn-limit stop is never touched"
 }
 
 test_branch_grant_requires_lock_acquisition
@@ -4261,4 +4255,10 @@ test_secondmate_liveness_tick_preserves_unreachable_remote
 test_kiro_stopped_session_is_relaunched_once_with_its_progress
 test_kiro_stopped_session_is_left_alone_when_unsafe_or_superseded
 test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress
-test_kiro_turn_limit_leaves_every_other_turn_end_alone
+test_kiro_turn_limit_marks_a_normal_end_seen_beside_a_sub_agent_limit_stop
+test_kiro_turn_limit_leaves_a_stop_already_followed_by_a_new_turn
+test_kiro_turn_limit_resumes_an_end_that_lands_while_it_waits
+test_kiro_turn_limit_resumes_an_end_that_lands_on_a_later_cycle
+test_kiro_turn_limit_resume_keeps_an_open_decision_open
+test_kiro_turn_limit_reports_a_failed_resume
+test_kiro_turn_limit_leaves_a_secondmate_alone

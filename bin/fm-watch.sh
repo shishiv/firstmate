@@ -246,13 +246,15 @@
 #                          ended its last turn with stopReason max_turn_requests
 #                          (Kiro's turn limit, read by kiro_turn_limit_tick
 #                          after each turn end). Such a stop gets one fm-send
-#                          steer to continue and no wake, until
+#                          steer to continue and no wake of its own; its turn
+#                          end is still classified as usual, after the resumed
+#                          turn has normally started. When
 #                          FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) stops in a
-#                          row share one commit and last status line: that stop
+#                          row share one commit and last status line, that stop
 #                          is not resumed and wakes firstmate to recover a stuck
 #                          worker, as does a steer that failed or ran past 60s.
 #                          state/.kiro-turn-limit-<id> records every limit stop
-#                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<status>`
+#                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>`
 #                          with outcome resumed, escalated, or failed, and its
 #                          mtime marks the last turn end read. Secondmates and
 #                          remote records are never touched here
@@ -538,16 +540,16 @@ KIRO_AUTO_RELAUNCH_WINDOW_SECS=${FM_KIRO_AUTO_RELAUNCH_WINDOW_SECS:-}
 case "$KIRO_AUTO_RELAUNCH_WINDOW_SECS" in ''|*[!0-9]*|0) KIRO_AUTO_RELAUNCH_WINDOW_SECS=3600 ;; esac
 KIRO_AUTO_RELAUNCH_TIMEOUT=${FM_KIRO_AUTO_RELAUNCH_TIMEOUT:-}
 case "$KIRO_AUTO_RELAUNCH_TIMEOUT" in ''|*[!0-9]*|0) KIRO_AUTO_RELAUNCH_TIMEOUT=300 ;; esac
-# The control plane the tick relaunches through; overridable only so tests can
-# observe the call without a real agent.
+# The control plane and the steering command the Kiro ticks act through;
+# overridable only so tests can observe the calls without a real agent.
 FM_CONTROL_BIN=${FM_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}
-# Kiro turn-limit resume (kiro_turn_limit_tick): this many stops in a row with
-# the same commit and last status line escalate instead of resuming again.
+FM_SEND_BIN=${FM_SEND_BIN:-$SCRIPT_DIR/fm-send.sh}
 KIRO_TURN_LIMIT_MAX_STOPS=${FM_KIRO_TURN_LIMIT_MAX_STOPS:-}
 case "$KIRO_TURN_LIMIT_MAX_STOPS" in ''|*[!0-9]*|0) KIRO_TURN_LIMIT_MAX_STOPS=3 ;; esac
-# The steering command the tick resumes through; overridable only so tests can
-# observe the call without a real agent.
-FM_SEND_BIN=${FM_SEND_BIN:-$SCRIPT_DIR/fm-send.sh}
+KIRO_TURN_LIMIT_TAIL_BYTES=262144
+KIRO_TURN_LIMIT_END_WAIT_SECS=5
+KIRO_TURN_LIMIT_END_MISSING_SECS=120
+KIRO_TURN_LIMIT_SEND_TIMEOUT=60
 # A crew that declared a pause is idling on a known external wait, so its stale
 # pane is absorbed rather than wedge-escalated.
 # A captain-held or paused crew whose agent has confidently exited uses the same
@@ -1475,12 +1477,8 @@ kiro_stopped_session_tick() {
   [ "$failed" -eq 0 ]
 }
 
-# The newest turn boundary in a Kiro session record, as "<turn_start|turn_end>
-# TAB <turn id> TAB <stop reason> TAB <epoch seconds>", read from the record's
-# last 256 KiB: a worker idling after a stop writes nothing more, so that
-# turn's turn_end is the newest boundary there.
 kiro_last_turn_boundary() {  # <messages.jsonl>
-  tail -c 262144 "$1" 2>/dev/null | jq -Rr '
+  tail -c "$KIRO_TURN_LIMIT_TAIL_BYTES" "$1" 2>/dev/null | jq -Rr '
     fromjson? | objects | (.payload // {} | objects) as $p
     | select($p.type == "turn_start" or $p.type == "turn_end")
     | [$p.type, ($p.turnId // "-" | tostring), ($p.stopReason // "-" | tostring),
@@ -1488,17 +1486,10 @@ kiro_last_turn_boundary() {  # <messages.jsonl>
     | @tsv' 2>/dev/null | tail -n 1
 }
 
-# Resume a local kiro-cli ship or scout whose turn stopped at Kiro's turn limit,
-# which ends a turn after a fixed number of model requests even mid-task. The
-# Stop hook fires before Kiro records the turn's end and its payload names no
-# stop reason, so after each turn end (state/<id>.turn-ended newer than the
-# task's ledger) this reads the worker's own session record, the one
-# state/<id>.kiro-home/.fm-kiro-session names. An end not on record yet is
-# waited on until five seconds after the stop, then looked for again on later
-# cycles for two minutes. A turn_end whose stopReason is max_turn_requests and
-# that the ledger has not handled gets one fm-send steer to continue, with no
-# wake; the header's `check: worker <id> stopped at Kiro's turn limit ...`
-# entries own the escalation, the failure, and the ledger.
+# The Stop hook fires before Kiro records the turn's end, and its payload names
+# no stop reason, so the end is read from the worker's own session record; the
+# header's `check: worker <id> stopped at Kiro's turn limit ...` entries own the
+# outcomes.
 KIRO_TURN_LIMIT_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so Firstmate supervision resumed you. Check git status and git log against your task and continue from where you stopped."
 kiro_turn_limit_tick() {
   local meta id kind marker stop_at ledger session record f btype turn_id stop at worktree head
@@ -1535,15 +1526,14 @@ kiro_turn_limit_tick() {
       IFS=$'\t' read -r btype turn_id stop at <<EOF
 $(kiro_last_turn_boundary "$record")
 EOF
-      [ "${at:-0}" -lt "$stop_at" ] && [ $(($(date +%s) - stop_at)) -lt 5 ] || break
+      [ "${at:-0}" -lt "$stop_at" ] && [ $(($(date +%s) - stop_at)) -lt "$KIRO_TURN_LIMIT_END_WAIT_SECS" ] || break
       sleep 1
     done
-    if [ "${at:-0}" -lt "$stop_at" ] && [ -n "$record" ] && [ $(($(date +%s) - stop_at)) -lt 120 ]; then
+    if [ "${at:-0}" -lt "$stop_at" ] && [ -n "$record" ] && [ $(($(date +%s) - stop_at)) -lt "$KIRO_TURN_LIMIT_END_MISSING_SECS" ]; then
       continue
     fi
-    # Anything but an unhandled limit stop is only marked seen. A handled stop
-    # is marked by its ledger row, written after the steer, so a crash between
-    # them repeats the steer rather than losing it.
+    # A handled stop is marked by its ledger row, written after the steer: a
+    # crash in between repeats the steer instead of losing it.
     case "$turn_id" in -|*[!A-Za-z0-9._-]*) turn_id= ;; esac
     if [ "$btype" != turn_end ] || [ "$stop" != max_turn_requests ] || [ "${at:-0}" -lt "$stop_at" ] \
       || [ -z "$turn_id" ] || awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
@@ -1560,7 +1550,6 @@ EOF
       outcome=escalated
       reason="check: worker $id stopped at Kiro's turn limit $streak times in a row with no new commit or status line; not resumed again - recover it as a stuck worker"
     else
-      # An open decision stays open: this steer is not its answer.
       keep=()
       while IFS=$'\t' read -r key verb _; do
         [ "$verb" != needs-decision ] || keep+=(--keep-open "$key")
@@ -1568,7 +1557,7 @@ EOF
 $(status_open_decisions "$STATE/$id.status" 2>/dev/null)
 EOF
       rc=0
-      out=$(fm_run_timed 60 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+      out=$(fm_run_timed "$KIRO_TURN_LIMIT_SEND_TIMEOUT" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
         "$FM_SEND_BIN" "$id" ${keep[@]+"${keep[@]}"} "$KIRO_TURN_LIMIT_NOTE" 2>&1 </dev/null) || rc=$?
       if [ "$rc" -eq 0 ]; then
         outcome=resumed
@@ -4684,8 +4673,8 @@ while :; do
   }
 
   # A Kiro ship or scout whose turn stopped at Kiro's turn limit is resumed
-  # here, before the signal scan below can surface its turn end as work for
-  # firstmate.
+  # here, so the signal scan below normally finds the resumed turn busy and
+  # absorbs that turn end.
   kiro_turn_limit_tick || {
     echo "watcher: kiro turn-limit resume failed" >&2
     exit 1
