@@ -4051,6 +4051,25 @@ kiro_tl_sends() {  # <dir>
   wc -l < "$1/send.log" | tr -d ' '
 }
 
+kiro_tl_absorbed() {  # <dir>
+  local n
+  n=$(grep -c "absorbed the turn end of a Kiro turn-limit stop" "$1/state/.watch-triage.log" 2>/dev/null) || true
+  echo "${n:-0}"
+}
+
+# A leg whose stop is resumed wakes nobody, so it ends once the signal scan has
+# dropped that stop's turn end.
+kiro_tl_quiet_leg() {  # <dir> <tag>
+  local before pid i=0
+  before=$(kiro_tl_absorbed "$1")
+  run_kiro_turn_limit_leg "$1" "$2"; pid=$LIVENESS_PID
+  while [ "$(kiro_tl_absorbed "$1")" -le "$before" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  kill_liveness_leg "$pid"
+  drain_liveness_wakes "$1"
+  [ "$(kiro_tl_absorbed "$1")" -gt "$before" ] \
+    || fail "the watcher leg $2 never dropped the resumed stop's turn end: $(cat "$1/watch-$2.out" "$1/watch-$2.err")"
+}
+
 test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
   local dir state ledger pid
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-resume)
@@ -4064,17 +4083,19 @@ test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
   esac
   awk -F '\t' -v s="$KIRO_TL_SESSION" -v t="$KIRO_TL_TURN" '$2 == s && $3 == t && $4 == "resumed"' "$ledger" | grep -q . \
     || fail "the resume must be recorded against the stopped turn: $(cat "$ledger")"
-  ! grep -q 'kiro-turn-limit' "$state/.wake-queue" 2>/dev/null || fail "a resume must not wake firstmate: $(cat "$state/.wake-queue")"
+  ! grep -e 'k1.turn-ended' -e 'turn limit' "$dir/watch-first.out" >/dev/null \
+    || fail "a resumed stop must not wake firstmate: $(cat "$dir/watch-first.out")"
 
   touch -d "@$((KIRO_TL_STOP_EPOCH - 10))" "$ledger"
   run_kiro_turn_limit_leg "$dir" again; pid=$LIVENESS_PID
   sleep 4
   kill_liveness_leg "$pid"
+  drain_liveness_wakes "$dir"
   [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a watcher reading an already resumed stop again resumed it twice: $(cat "$dir/send.log")"
   [ "$ledger" -nt "$state/k1.turn-ended" ] || fail "a re-read stop must be marked seen"
 
   kiro_tl_next_turn "$dir" turn-2
-  kiro_tl_leg "$dir" second
+  kiro_tl_quiet_leg "$dir" second
   [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "a second limit stop with the same commit and status must still be resumed: $(cat "$dir/send.log")"
 
   kiro_tl_next_turn "$dir" turn-3
@@ -4088,10 +4109,17 @@ test_kiro_turn_limit_stop_is_resumed_until_it_repeats_without_progress() {
   git -C "$dir/wt" add fix.txt
   git -C "$dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm fix
   kiro_tl_next_turn "$dir" turn-4
-  kiro_tl_leg "$dir" fourth
+  kiro_tl_quiet_leg "$dir" fourth
   [ "$(kiro_tl_sends "$dir")" -eq 3 ] || fail "a stop after a new commit must be resumed: $(cat "$dir/send.log")"
   awk -F '\t' '$3 == "turn-4" && $4 == "resumed"' "$ledger" | grep -q . || fail "the resume after progress must be recorded: $(cat "$ledger")"
-  pass "watch kiro: a turn-limit stop read from the session record is resumed once per turn, and the third in a row without a commit or status escalates"
+  ! grep -q 'k1.turn-ended' "$dir/watch-fourth.out" || fail "a resumed stop's turn end must not wake firstmate: $(cat "$dir/watch-fourth.out")"
+
+  kiro_tl_next_turn "$dir" turn-5 end_turn
+  kiro_tl_leg "$dir" finished
+  grep -q 'k1.turn-ended' "$dir/watch-finished.out" \
+    || fail "a normal end after a resumed stop must still wake firstmate: $(cat "$dir/watch-finished.out" "$dir/watch-finished.err")"
+  [ "$(kiro_tl_sends "$dir")" -eq 3 ] || fail "a normal end was resumed: $(cat "$dir/send.log")"
+  pass "watch kiro: a turn-limit stop read from the session record is resumed once per turn without waking firstmate, the third in a row without a commit or status escalates, and a later normal end still wakes firstmate"
 }
 
 test_kiro_turn_limit_marks_a_normal_end_seen_beside_a_sub_agent_limit_stop() {
@@ -4141,6 +4169,27 @@ test_kiro_turn_limit_resumes_an_end_that_lands_on_a_later_cycle() {
   kiro_tl_leg "$dir" landed
   [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a limit stop whose end landed on a later cycle must be resumed: $(cat "$dir/send.log" 2>/dev/null)"
   pass "watch kiro: a stop whose end is still missing is not marked seen, and a later cycle resumes it"
+}
+
+# The Stop hook can fire after the cycle's tick, while the signal scan lingers
+# on another signal; the stop must still be resumed before that batch is
+# classified, and its turn end must not wake firstmate.
+test_kiro_turn_limit_resumes_a_stop_after_the_cycle_tick_without_a_wake() {
+  local dir ledger pid i=0
+  dir=$(make_kiro_turn_limit_case kiro-turn-limit-race)
+  ledger="$dir/state/.kiro-turn-limit-k1"
+  kiro_tl_next_turn "$dir" turn-normal end_turn
+  run_kiro_turn_limit_leg "$dir" race FM_SIGNAL_GRACE=8; pid=$LIVENESS_PID
+  while [ ! -e "$ledger" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$ledger" ] || fail "the cycle's tick never read the normal turn end: $(cat "$dir/watch-race.err")"
+  kiro_tl_next_turn "$dir" turn-race
+  wait_for_exit "$pid" 300 || fail "the watcher did not end its cycle: $(cat "$dir/watch-race.out" "$dir/watch-race.err")"
+  [ "$(kiro_tl_sends "$dir")" -eq 1 ] \
+    || fail "a limit stop that landed after the cycle's tick must be resumed in that cycle: $(cat "$dir/send.log" "$dir/watch-race.out" 2>/dev/null)"
+  awk -F '\t' '$3 == "turn-race" && $4 == "resumed"' "$ledger" | grep -q . || fail "the resume must be recorded: $(cat "$ledger")"
+  grep -q 'k1.status' "$dir/watch-race.out" || fail "the batch's status line must still be classified: $(cat "$dir/watch-race.out")"
+  ! grep -q 'k1.turn-ended' "$dir/watch-race.out" || fail "the resumed stop's turn end must not wake firstmate: $(cat "$dir/watch-race.out")"
+  pass "watch kiro: a limit stop that lands after the cycle's tick is resumed before its signal batch is classified, without a wake"
 }
 
 test_kiro_turn_limit_resume_keeps_an_open_decision_open() {
@@ -4259,6 +4308,7 @@ test_kiro_turn_limit_marks_a_normal_end_seen_beside_a_sub_agent_limit_stop
 test_kiro_turn_limit_leaves_a_stop_already_followed_by_a_new_turn
 test_kiro_turn_limit_resumes_an_end_that_lands_while_it_waits
 test_kiro_turn_limit_resumes_an_end_that_lands_on_a_later_cycle
+test_kiro_turn_limit_resumes_a_stop_after_the_cycle_tick_without_a_wake
 test_kiro_turn_limit_resume_keeps_an_open_decision_open
 test_kiro_turn_limit_reports_a_failed_resume
 test_kiro_turn_limit_leaves_a_secondmate_alone

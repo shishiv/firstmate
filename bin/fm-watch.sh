@@ -245,16 +245,17 @@
 #                          a local kiro-cli ship or scout's own session record
 #                          ended its last turn with stopReason max_turn_requests
 #                          (Kiro's turn limit, read by kiro_turn_limit_tick
-#                          after each turn end). Such a stop gets one fm-send
-#                          steer to continue and no wake of its own; its turn
-#                          end is still classified as usual, after the resumed
-#                          turn has normally started. When
+#                          after each turn end and again after the signal
+#                          grace). Such a stop gets one fm-send steer to
+#                          continue, and its turn end wakes nobody in either
+#                          posture: the signal scan drops each turn end the
+#                          tick handled. When
 #                          FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) stops in a
 #                          row share one commit and last status line, that stop
 #                          is not resumed and wakes firstmate to recover a stuck
 #                          worker, as does a steer that failed or ran past 60s.
 #                          state/.kiro-turn-limit-<id> records every limit stop
-#                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>`
+#                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>\t<turn-end marker signature>`
 #                          with outcome resumed, escalated, or failed, and its
 #                          mtime marks the last turn end read. Secondmates and
 #                          remote records are never touched here
@@ -1492,7 +1493,7 @@ kiro_last_turn_boundary() {  # <messages.jsonl>
 # outcomes.
 KIRO_TURN_LIMIT_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so Firstmate supervision resumed you. Check git status and git log against your task and continue from where you stopped."
 kiro_turn_limit_tick() {
-  local meta id kind marker stop_at ledger session record f btype turn_id stop at worktree head
+  local meta id kind marker stop_at marker_sig ledger session record f btype turn_id stop at worktree head
   local fingerprint streak outcome reason key verb out rc now first_reason='' failed=0
   local -a keep
   command -v jq >/dev/null 2>&1 || return 0
@@ -1511,6 +1512,7 @@ kiro_turn_limit_tick() {
     [ ! -e "$ledger" ] || [ "$marker" -nt "$ledger" ] || continue
     watcher_checkpoint
     stop_at=$(fm_path_mtime "$marker") || continue
+    marker_sig=$(fm_wake_signal_sig "$marker") || continue
     session=$(cut -d' ' -f2 "$STATE/$id.kiro-home/.fm-kiro-session" 2>/dev/null) || session=
     record=
     case "$session" in
@@ -1567,7 +1569,7 @@ EOF
       fi
     fi
     now=$(date +%s)
-    if ! printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$session" "$turn_id" "$outcome" "$fingerprint" >> "$ledger"; then
+    if ! printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "$session" "$turn_id" "$outcome" "$fingerprint" "$marker_sig" >> "$ledger"; then
       echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2
       failed=1
     fi
@@ -1584,6 +1586,32 @@ EOF
   done
   [ -z "$first_reason" ] || wake "$first_reason"
   [ "$failed" -eq 0 ]
+}
+
+# Drops from a signal batch each turn end kiro_turn_limit_tick handled: the tick
+# resumed that stop or woke firstmate with a precise reason, so its bare turn
+# end is nobody's to read, in either posture. A marker matches only when its
+# newest scanned signature is one a ledger row recorded, so a later end of the
+# same worker is still classified.
+kiro_turn_limit_absorb() {  # <signal lines> -> the lines left to classify
+  local sf sig f id dropped=$'\n'
+  while IFS=$'\t' read -r sf sig f; do
+    [ -n "$f" ] || continue
+    id=${f##*/}
+    awk -F '\t' -v s="$sig" '$6 == s { f = 1 } END { exit !f }' "$STATE/.kiro-turn-limit-${id%.turn-ended}" 2>/dev/null || continue
+    printf '%s' "$sig" > "$sf"
+    triage_log "absorbed the turn end of a Kiro turn-limit stop: $f"
+    dropped="$dropped$f"$'\n'
+  done <<EOF
+$(printf '%s\n' "$1" | awk -F '\t' '$3 ~ /\.turn-ended$/ { sf[$3] = $1; sig[$3] = $2 } END { for (f in sig) print sf[f] "\t" sig[f] "\t" f }')
+EOF
+  while IFS=$'\t' read -r sf sig f; do
+    [ -n "$sf" ] || continue
+    case "$dropped" in *$'\n'"$f"$'\n'*) continue ;; esac
+    printf '%s\t%s\t%s\n' "$sf" "$sig" "$f"
+  done <<EOF
+$1
+EOF
 }
 
 # Consecutive wedge-escalation count for a window past FM_WEDGE_DEMAND_INSPECT_COUNT
@@ -4673,8 +4701,7 @@ while :; do
   }
 
   # A Kiro ship or scout whose turn stopped at Kiro's turn limit is resumed
-  # here, so the signal scan below normally finds the resumed turn busy and
-  # absorbs that turn end.
+  # here; the signal scan below runs this again after its grace.
   kiro_turn_limit_tick || {
     echo "watcher: kiro turn-limit resume failed" >&2
     exit 1
@@ -4975,6 +5002,15 @@ EOF
     # home_summary_refresh_detached for why publication stays off the beacon's
     # path. Publication failure stays side-band.
     home_summary_refresh_detached
+    # A Kiro turn-limit stop whose Stop hook fired after this cycle's tick is
+    # resumed here, and each turn end the tick handled leaves the batch.
+    kiro_turn_limit_tick || {
+      echo "watcher: kiro turn-limit resume failed" >&2
+      exit 1
+    }
+    pending=$(kiro_turn_limit_absorb "$pending")
+  fi
+  if [ -n "$pending" ]; then
     files=""
     while IFS=$(printf '\t') read -r sf sig f; do
       [ -n "$sf" ] || continue
