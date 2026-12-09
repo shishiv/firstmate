@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account-configkiro-account), its [Kiro account pool](#kiro-account-pool-configkiro-account-pool), its [Kiro engine reuse](#kiro-engine-reuse-configkiro-engine-reflink), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), the [supervisor's account on Pi](#the-supervisors-account-on-pi), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session), [worker memory scope](#worker-memory-scope-configworker-memory-high), and [Kiro worker oracle](#kiro-worker-oracle-configkiro-oracle) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account-configkiro-account), its [Kiro account pool](#kiro-account-pool-configkiro-account-pool), its [Kiro engine reuse](#kiro-engine-reuse-configkiro-engine-reflink), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), the [supervisor's account on Pi](#the-supervisors-account-on-pi), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session), [worker memory scope](#worker-memory-scope-configworker-memory-high), [Kiro worker oracle](#kiro-worker-oracle-configkiro-oracle), and [worker credential files](#worker-credential-files-configworker-protected-files) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -2377,6 +2377,19 @@ An absent file, or any other content, keeps the oracle on.
 `fm-spawn.sh` reads the file on every spawn and relaunch, so a change applies to the next launch and leaves running workers unchanged.
 The setting is local to each home and is not inherited into secondmate homes, so each home sets its own.
 The [Kiro adapter reference](../.agents/skills/harness-adapters/references/harness/kiro.md) describes the oracle itself.
+
+## Worker credential files (config/worker-protected-files)
+
+Every Kiro ship and scout, and each sub-agent it starts, is refused a tool call that names one of its home's credential files, and a command that kills processes by name, pattern, or port or signals a whole process group.
+The refusal tells the worker to stop with a `blocked:` line, so a step that needs a credential, including storing a new one, is a step firstmate runs itself.
+Second mates and the primary are supervisors and keep their access.
+The credential files are the home's `.env` and every file under its `config/` whose name looks like a credential: `*.env`, a name holding `token`, `secret`, `password`, `credential`, `oauth`, or `api-key`, a `.key`, `.pem`, `.p12`, or `.pfx` file, an `id_rsa`-style key, or `auth.json`.
+The same files of the related homes are covered too: a second mate's local parent home (`.fm-secondmate-parent`) and the local second mates a home lists in `data/secondmates.md`.
+The local, gitignored `config/worker-protected-files` adds more files: one glob per line, relative to the home or absolute, with `#` comments; it can only add.
+For example, a line `config/discord-*` covers Discord ID files whose names the patterns leave out.
+The guard reads the file on every tool call, so a change applies to running workers at once.
+It judges what a tool call names, not what it does: a script that opens the file itself, or a path built while the command runs, is not seen.
+[`bin/fm-worker-guard-policy.mjs`](../bin/fm-worker-guard-policy.mjs) owns the exact rules.
 
 ## Kiro Crew (config/kirocrew)
 

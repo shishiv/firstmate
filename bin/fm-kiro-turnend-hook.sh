@@ -16,14 +16,24 @@
 #
 # Worker/scout lifecycle, generation-bound to the current task incarnation:
 #   UserPromptSubmit  -> busy kiro-hook
-#   PreToolUse        -> the worker tool check (below), in-turn steering
-#                        delivery (below), then denies a shell
+#   PreToolUse        -> the worker tool check (below), the worker guard
+#                        (below), in-turn steering delivery (below), then
+#                        denies a shell
 #                        command that backgrounds itself (trailing &, nohup,
 #                        disown, setsid; see
 #                        bin/fm-kiro-worker-background-pretool-check.sh) before
 #                        recording the native progress marker
 #   PostToolUse       -> native progress marker
 #   Stop              -> idle kiro-hook plus the guarded turn-ended notification
+#
+# Worker guard: every tool call of a ship or scout, and of its sub-agent
+# sessions, goes through bin/fm-worker-guard-pretool-check.sh, which refuses
+# one that names a credential file of the home owning the task's state
+# directory or of a home related to it, or that kills processes broadly
+# (bin/fm-worker-guard-policy.mjs owns the rules). A session whose task record
+# says kind=secondmate is a supervisor and skips the guard. When the guard
+# cannot run, the call is refused, and a worker's own session also gets one
+# `blocked:` line.
 #
 # In-turn steering: a ship or scout worker's KIRO_HOME carries
 # .fm-kiro-steer-inject (bin/fm-kiro-lib.sh). After the worker tool check, each
@@ -72,8 +82,8 @@
 # request, and its request records go under a directory named for its own
 # conversation, not for that session id. The worker lifecycle belongs to the
 # worker's own session, so a sub-agent session's events keep only what guards
-# the worker's process: the self-detach shell check, the progress marker, and
-# the pruning of request records. A sub-agent session takes its worker's tool
+# the worker's process: the worker guard, the self-detach shell check, the
+# progress marker, and the pruning of request records. A sub-agent session takes its worker's tool
 # check verdict, because it exists only after the worker's own invoke_sub_agent
 # call passed that check. It gets no steering, no busy or idle state, no
 # turn-ended touch, no session record, and no `blocked:` line. A session whose
@@ -130,9 +140,10 @@
 # Usage: fm-kiro-turnend-hook.sh [--kiro-home <dir>]   (hook payload on stdin)
 #
 # Every path exits 0 and stays quiet unless a primary context hook deliberately
-# writes context or the fallback Stop prints its block reply, except the primary
-# PreToolUse seatbelt, whose exit 2 blocks one tool call. A lifecycle writer
-# refusal must never break Kiro's own turn.
+# writes context or the fallback Stop prints its block reply, except the
+# PreToolUse refusals: a worker's tool check, worker guard, held steering call,
+# and self-detach check, and the primary seatbelt, each of whose exit 2 blocks
+# one tool call. A lifecycle writer refusal must never break Kiro's own turn.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -459,14 +470,26 @@ kiro_worker_tools_refuse() {  # <reason>
   if kiro_session_passed; then
     return 0
   fi
-  if ! { [ -f "$failed" ] && grep -qxF -- "${HOOK_SESSION_ID:-unknown}" "$failed" 2>/dev/null; }; then
-    printf '%s\n' "${HOOK_SESSION_ID:-unknown}" >> "$failed" 2>/dev/null || true
+  if ! kiro_worker_reported "$failed"; then
     version=$(kiro-cli --version 2>/dev/null | head -1)
-    printf 'blocked [at=%s]: kiro worker session %s stopped: %s (%s); relaunch it with bin/fm-control.sh %s relaunch\n' "$(date +%s)" "${HOOK_SESSION_ID:-unknown}" "$1" "${version:-kiro-cli version unknown}" "$KIRO_TASK_ID" \
-      >> "$KIRO_TASK_STATE/$KIRO_TASK_ID.status" 2>/dev/null || true
+    kiro_worker_report_once "$failed" \
+      "$1 (${version:-kiro-cli version unknown}); relaunch it with bin/fm-control.sh $KIRO_TASK_ID relaunch"
   fi
   printf 'Firstmate stopped this worker before its tool ran: %s. Do not continue the task or try other tools; end your turn now. Firstmate has been told.\n' "$1" >&2
   exit 2
+}
+
+# Tell firstmate once per session, keyed in <record>, that this worker session
+# stopped.
+kiro_worker_reported() {  # <record>
+  [ -f "$1" ] && grep -qxF -- "${HOOK_SESSION_ID:-unknown}" "$1" 2>/dev/null
+}
+
+kiro_worker_report_once() {  # <record> <why>
+  ! kiro_worker_reported "$1" || return 0
+  printf '%s\n' "${HOOK_SESSION_ID:-unknown}" >> "$1" 2>/dev/null || true
+  printf 'blocked [at=%s]: kiro worker session %s stopped: %s\n' "$(date +%s)" "${HOOK_SESSION_ID:-unknown}" "$2" \
+    >> "$KIRO_TASK_STATE/$KIRO_TASK_ID.status" 2>/dev/null || true
 }
 
 # The worker tool check described in the header. A sub-agent session takes its
@@ -495,6 +518,36 @@ kiro_worker_tool_check() {
   [ -z "$missing" ] || { kiro_worker_tools_refuse "the session lacks required tools: $missing; Kiro offered: ${offered//,/, }"; return 0; }
   kiro_session_passed || printf '%s %s\n' "$HOOK_SESSION_ID" "$offered" >> "$KIRO_HOME_DIR/.fm-kiro-tools-ok" 2>/dev/null || true
   kiro_prune_request_records
+}
+
+# The worker guard described in the header. Only an explicit second mate is
+# exempt, so a task record without a kind keeps the guard.
+kiro_worker_guard() {
+  local kind task_home reason rc
+  [ "$KIRO_TASK_BOUND" = 1 ] || return 0
+  # shellcheck source=bin/fm-meta-lib.sh
+  . "$SCRIPT_DIR/fm-meta-lib.sh" || kiro_worker_guard_unavailable "bin/fm-meta-lib.sh could not be loaded"
+  kind=$(fm_meta_get "$KIRO_TASK_STATE/$KIRO_TASK_ID.meta" kind)
+  [ "$kind" != secondmate ] || return 0
+  task_home=${KIRO_TASK_STATE%/*}
+  reason=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-worker-guard-pretool-check.sh" --claude --home "$task_home" 2>&1 >/dev/null)
+  rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2) printf '%s\n' "$reason" >&2; exit 2 ;;
+  esac
+  kiro_worker_guard_unavailable "${reason:-bin/fm-worker-guard-pretool-check.sh exited $rc}"
+}
+
+# A sub-agent session only refuses (Sub-agent sessions, in the header).
+kiro_worker_guard_unavailable() {  # <reason>
+  if [ "$KIRO_SUBAGENT" = 1 ]; then
+    printf 'Firstmate stopped this tool call before it ran: %s. Do not try other tools; end your turn now and report this to the agent that started you.\n' "$1" >&2
+  else
+    kiro_worker_report_once "$KIRO_HOME_DIR/.fm-kiro-guard-failed" "$1"
+    printf 'Firstmate stopped this tool call before it ran: %s. Do not continue the task or try other tools; end your turn now. Firstmate has been told.\n' "$1" >&2
+  fi
+  exit 2
 }
 
 KIRO_STEER_INJECT=${KIRO_HOME_DIR:+$KIRO_HOME_DIR/.fm-kiro-steer-inject}
@@ -568,6 +621,7 @@ case "$EVENT_KIND" in
     ;;
   pre-tool-use)
     kiro_worker_tool_check
+    kiro_worker_guard
     [ "$KIRO_SUBAGENT" = 1 ] || kiro_steer_inject
     # A shell command of the worker or of one of its sub-agents, checked for
     # self-detachment (trailing &, nohup, disown, setsid) before progress is

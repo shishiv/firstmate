@@ -210,6 +210,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-kiro-primary.sh`     | Launch a Firstmate primary on Kiro CLI with its engine, isolated Kiro home, hooks, and trust flags |
 | `fm-kiro-turnend-hook.sh` | Kiro CLI lifecycle-hook adapter shared by every Firstmate Kiro session                |
 | `fm-kiro-worker-background-pretool-check.sh` | Deny a Kiro worker shell command that detaches itself from its turn |
+| `fm-worker-guard-pretool-check.sh` | PreToolUse transport that refuses a ship or scout tool call naming a credential file of its home or killing processes broadly |
+| `fm-worker-guard-policy.mjs` | Semantic owner of the worker guard's credential-file and broad-kill rules |
 | `fm-kirocrew.mjs`        | The one owner of Kiro Crew's wire protocol inside Firstmate                          |
 | `fm-kirocrew-run.mjs`    | The `kirocrew` harness program: one Kiro Crew chat per task, driven from a task pane  |
 | `fm-kirocrew-setup.sh`   | One-time, idempotent setup that lets a home run `kirocrew` workers on the Kiro Crew gateway |
