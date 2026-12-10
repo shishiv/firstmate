@@ -146,7 +146,6 @@ REFUSED_RECORD="$STATE/.primary-doorbell-refused"
 TURN_RECORD="$STATE/.primary-turn"
 TURN_LIMIT_PENDING="$STATE/.primary-turn-limit-pending"
 TURN_LIMIT_LEDGER="$STATE/.primary-turn-limit"
-TURN_LIMIT_MAX_STOPS=$(positive_int "${FM_KIRO_TURN_LIMIT_MAX_STOPS:-}" 3)
 TURN_LIMIT_END_MISSING_SECS=120
 WAKE_RE='^(signal:|stale:|check:|heartbeat($|:))'
 
@@ -161,6 +160,7 @@ READY_TIMEOUT=$(positive_int "${FM_PRIMARY_DOORBELL_READY_TIMEOUT:-}" 20)
 RETRY_LIMIT=$(positive_int "${FM_PRIMARY_DOORBELL_RETRY_LIMIT:-}" 5)
 FAILURE_COOLDOWN=$(positive_int "${FM_PRIMARY_DOORBELL_FAILURE_COOLDOWN:-}" 300)
 REFUSED_NOTIFY=$(positive_int "${FM_PRIMARY_DOORBELL_REFUSED_NOTIFY:-}" 300)
+TURN_LIMIT_MAX_STOPS=$(positive_int "${FM_KIRO_TURN_LIMIT_MAX_STOPS:-}" 3)
 
 [ -d "$STATE" ] || { echo "doorbell-owner: FAILED - state directory $STATE is absent"; exit 1; }
 
