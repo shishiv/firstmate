@@ -29,7 +29,7 @@ set -u
 fm_live_gate opt-in FM_WORKER_SHELL_LIVE tmux kiro-cli pi
 
 REAL_TMUX=$(command -v tmux) || fail "tmux not found"
-LAB=$(fm_test_tmproot fm-worker-shell-live)
+LAB=$(fm_test_disk_tmproot fm-worker-shell-live) || fail "no directory on disk for the lab"
 SOCK="$LAB/tmux.sock"
 TIMEOUT=${FM_WORKER_SHELL_LIVE_TIMEOUT:-240}
 

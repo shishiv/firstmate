@@ -28,7 +28,7 @@ case "$("$KIRO_BIN" --version 2>/dev/null)" in
   *) fail "Kiro mirror proof requires the recorded 2.24.1 surface" ;;
 esac
 
-LAB=$(fm_test_tmproot fm-kiro-host-mirror-live)
+LAB=$(fm_test_disk_tmproot fm-kiro-host-mirror-live) || fail "no directory on disk for the lab"
 PRIMARY="$LAB/firstmate"
 mkdir -p "$PRIMARY"
 # The current working files, tracked or new, so an uncommitted branch is what
