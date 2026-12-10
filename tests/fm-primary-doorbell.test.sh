@@ -783,11 +783,60 @@ test_turn_limit_ring_waits_for_an_empty_composer() {
   pass "doorbell owner: a limit stop is rung only once the composer is empty"
 }
 
+# A turn that ends on an error runs no Stop hook, so only its session record,
+# once quiet, shows the end. These lines carry the shape Kiro 3.10.0 records.
+net_rings() { count ': Firstmate network error:'; }
+net_rings_at_least() { [ "$(net_rings)" -ge "$1" ]; }
+turn_record_is() { [ "$(cut -f1 "$S/.primary-turn" 2>/dev/null)" = "$1" ]; }
+
+kiro_error_turn() {  # <session> <turn-id> <errorType> [<retryErrorType>]
+  local f now retry=''
+  f=$(kiro_record "$1")
+  mkdir -p "${f%/*}"
+  now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  [ -z "${4:-}" ] || retry=",\"retryErrorType\":\"$4\""
+  {
+    printf '{"timestamp":"%s","payload":{"type":"turn_start","turnId":"%s"}}\n' "$now" "$2"
+    printf '{"timestamp":"%s","payload":{"type":"session_metadata","key":"displayError","value":{"message":"Kiro error text","errorType":"%s"%s},"executionId":"%s"}}\n' "$now" "$3" "$retry" "$2"
+    printf '{"timestamp":"%s","payload":{"type":"turn_end","stopReason":"error","executionId":"%s","turnId":"%s"}}\n' "$now" "$2" "$2"
+  } >> "$f"
+  touch -d "@$(( $(date +%s) - 60 ))" "$f"
+}
+
+test_network_error_stop_is_rung_while_the_owner_runs() {
+  new_case neterror
+  start_kiro
+  start_owner
+  doorbell ensure --turn start --session sessA >/dev/null || fail "ensure for a turn start failed"
+  sleep 1  # the record's timestamps have whole-second resolution
+  kiro_error_turn sessA net-1 ClientNetworkError TRANSIENT
+  wait_for "the network error stop is rung" 5 net_rings_at_least 1
+  wait_for "the network error stop is recorded" 5 settled net-1 resumed
+  turn_record_is end || fail "the error end did not end the turn record: $(cat "$S/.primary-turn")"
+
+  doorbell ensure --turn start --session sessA >/dev/null || fail "ensure for a turn start failed"
+  sleep 1
+  kiro_error_turn sessA spent UsageLimitReachedError
+  wait_for "an error end that is not a network error ends the turn record" 5 turn_record_is end
+  never_for "an error stop that is not a network error was rung" 1.5 net_rings_at_least 2
+  ! ledger_has spent resumed || fail "an error stop that is not a network error was resumed"
+
+  : > "$H/.fm-secondmate-home"
+  doorbell ensure --turn start --session sessA >/dev/null || fail "ensure for a turn start failed"
+  sleep 1
+  kiro_error_turn sessA net-sm ClientNetworkError TRANSIENT
+  never_for "a secondmate home rang a network error its parent resumes" 1.5 net_rings_at_least 2
+  assert_equals "$(limit_rings)" 0 "a network error stop rang the turn-limit line"
+  end_case
+  pass "doorbell owner: a primary's network error stop is rung once from its quiet record, any error end ends the turn record, and a secondmate home is left to its parent"
+}
+
 test_opted_in_owner_runs_the_host_in_the_arms_place
 test_opted_out_owner_runs_the_arm_not_the_host
 test_turn_limit_stop_is_rung_until_it_repeats_without_a_finished_turn
 test_turn_limit_check_skips_what_is_not_the_primarys_stop
 test_turn_limit_ring_waits_for_an_empty_composer
+test_network_error_stop_is_rung_while_the_owner_runs
 test_host_close_rings_with_an_empty_queue_and_writes_the_note
 test_host_stand_down_is_a_failed_start
 test_host_owns_rows_while_it_runs

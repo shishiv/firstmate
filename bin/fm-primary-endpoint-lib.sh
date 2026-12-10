@@ -244,6 +244,10 @@ fm_primary_endpoint_turn_limit_line() {
   printf '%s' ": Firstmate turn limit: your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done; check where you stopped and continue that work."
 }
 
+fm_primary_endpoint_network_error_line() {
+  printf '%s' ": Firstmate network error: your last turn stopped on a network error between Kiro and its model service; check where you stopped and continue that work."
+}
+
 fm_primary_endpoint_failure_line() {  # <root>
   local root=$1 drain owner
   drain=$(fm_shell_quote "$root/bin/fm-wake-drain.sh") || return 1
@@ -251,7 +255,7 @@ fm_primary_endpoint_failure_line() {  # <root>
   printf ': Firstmate watcher continuity FAILED: the doorbell owner stopped after repeated failed watcher starts; run %s and handle it, read state/.primary-doorbell-failed and state/.watch-cycle-exits.log, then run %s ensure once.' "$drain" "$owner"
 }
 
-# fm_primary_endpoint_ring_kiro <state-dir> <root> <home> <wake|failure|turn-limit>
+# fm_primary_endpoint_ring_kiro <state-dir> <root> <home> <wake|failure|turn-limit|network-error>
 # Type one constant line into the published pane and submit it, or return 1
 # without typing anything when the record does not load, away mode is active,
 # or the composer is not provably empty. A refusal names its cause in
@@ -269,6 +273,7 @@ fm_primary_endpoint_ring_kiro() {
     wake) line=$(fm_primary_endpoint_doorbell_line "$FM_PRIMARY_ENDPOINT_ROOT") || return 1 ;;
     failure) line=$(fm_primary_endpoint_failure_line "$FM_PRIMARY_ENDPOINT_ROOT") || return 1 ;;
     turn-limit) line=$(fm_primary_endpoint_turn_limit_line) ;;
+    network-error) line=$(fm_primary_endpoint_network_error_line) ;;
     *) return 1 ;;
   esac
   composer=$(fm_backend_composer_state "$FM_PRIMARY_ENDPOINT_BACKEND" \

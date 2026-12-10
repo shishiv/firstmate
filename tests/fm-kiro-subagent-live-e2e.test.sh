@@ -131,20 +131,32 @@ rm -f "$STATE/$ID.turn-ended"
 # A second workspace hook logs each payload with what the ship's lifecycle
 # showed at that moment: whether firstmate had been told the turn ended, and
 # how many sessions Kiro's records named as children of the payload's session.
+# A tool call of a session that already started a sub-agent but finds no child
+# recorded waits up to 10s for one and logs the seconds that took as lag.
 PROBE_LOG="$LAB/probe.jsonl"
 PROBE="$LAB/probe.sh"
 cat > "$PROBE" <<EOF
 #!/usr/bin/env bash
 payload=\$(cat)
 sid=\$(printf '%s' "\$payload" | jq -r '.session_id // empty')
-children=0
-for meta in "$KH"/sessions/*/*/session.json; do
-  [ -f "\$meta" ] || continue
-  [ "\$(jq -r '.parentSessionId // empty' "\$meta")" = "\$sid" ] && children=\$((children + 1))
-done
+count_children() {
+  local meta n=0
+  for meta in "$KH"/sessions/*/*/session.json; do
+    [ -f "\$meta" ] || continue
+    [ "\$(jq -r '.parentSessionId // empty' "\$meta")" = "\$sid" ] && n=\$((n + 1))
+  done
+  echo "\$n"
+}
 turn_ended=false
 [ ! -e "$STATE/$ID.turn-ended" ] || turn_ended=true
-printf '%s' "\$payload" | jq -c --argjson te "\$turn_ended" --argjson n "\$children" '{p: ., turn_ended: \$te, children: \$n}' >> "$PROBE_LOG"
+children=\$(count_children)
+lag=0
+if [ "\$children" -eq 0 ] && [ "\$(printf '%s' "\$payload" | jq -r '.hook_event_name')" = PreToolUse ] \
+  && jq -e --arg s "\$sid" 'select(.p.session_id == \$s and .p.tool_name == "invoke_sub_agent")' "$PROBE_LOG" >/dev/null 2>&1; then
+  while [ "\$(count_children)" -eq 0 ] && [ "\$lag" -lt 20 ]; do sleep 0.5; lag=\$((lag + 1)); done
+  [ "\$(count_children)" -gt 0 ] || lag=-1
+fi
+printf '%s' "\$payload" | jq -c --argjson te "\$turn_ended" --argjson n "\$children" --argjson lag "\$lag" '{p: ., turn_ended: \$te, children: \$n, lag: (if \$lag < 0 then null else \$lag / 2 end)}' >> "$PROBE_LOG"
 EOF
 chmod +x "$PROBE"
 jq -n --arg c "$PROBE" '{version: "v1", hooks: [("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop") | {name: ("probe-" + .), trigger: ., action: {type: "command", command: $c}}]}' \
@@ -226,8 +238,10 @@ grep -qxF "$TOKEN" "$ANSWER" || diagnose_fail "the ship wrote '$(cat "$ANSWER")'
 pass "kiro-cli live sub-agent sessions keep their tools and stay out of the ship's lifecycle"
 
 # A background sub-agent (3.10.0): the ship's own tool calls after its
-# invoke_sub_agent call must find the sub-agent's session already recorded,
-# which is what lets the hook deliver steering to them, and the ship's turn end
+# invoke_sub_agent call must find the sub-agent's session recorded, which is
+# what lets the hook deliver steering to them. Kiro can write that record after
+# the ship's next call has started, which only holds that call's steering for a
+# later one, so the record must land within 10s of the call. The ship's turn end
 # while the sub-agent works must carry it in running_jobs and tell firstmate
 # nothing until the job's end starts the next turn.
 [ -s "$PROBE_LOG" ] || diagnose_fail "the probe hook logged no event"
@@ -241,9 +255,11 @@ else
     | if $i == null then null else .[$i + 1:] | map(select(.p.hook_event_name == "PreToolUse")) end')
   [ "$LATE_CALLS" != null ] || diagnose_fail "the probe saw no invoke_sub_agent call of the ship for $ORACLE"
   [ "$(printf '%s' "$LATE_CALLS" | jq 'length')" -gt 0 ] || diagnose_fail "the ship made no tool call of its own after starting its sub-agent"
-  [ "$(printf '%s' "$LATE_CALLS" | jq 'map(select(.children < 1)) | length')" -eq 0 ] \
-    || diagnose_fail "a tool call of the ship ran before Kiro recorded its sub-agent's session, so bin/fm-kiro-turnend-hook.sh would hold steering from it"
-  pass "live: the ship's tool calls after its invoke_sub_agent call found the sub-agent's session recorded ($KIRO_VERSION)"
+  [ "$(printf '%s' "$LATE_CALLS" | jq 'map(select(.children < 1 and .lag == null)) | length')" -eq 0 ] \
+    || diagnose_fail "a tool call of the ship found no sub-agent session recorded even 10s later, so bin/fm-kiro-turnend-hook.sh would keep holding steering from the ship"
+  LAG=$(printf '%s' "$LATE_CALLS" | jq 'map(select(.children < 1) | .lag) | max // 0')
+  [ "$LAG" = 0 ] || printf '# note: a tool call of the ship started %ss before Kiro recorded its sub-agent session, so the hook held that call'"'"'s steering for a later one (%s)\n' "$LAG" "$KIRO_VERSION"
+  pass "live: the ship's tool calls after its invoke_sub_agent call found the sub-agent's session recorded within 10s ($KIRO_VERSION)"
   printf '%s\n' "$SHIP_EVENTS" | jq -e 'select(.p.hook_event_name == "Stop" and any(.p.running_jobs[]?; .kind == "subagent"))' >/dev/null \
     || diagnose_fail "a job notification reached the ship, but no Stop of its listed a running sub-agent in running_jobs; bin/fm-kiro-turnend-hook.sh can no longer tell that wait from a turn end"
   [ "$(printf '%s' "$NOTIFIED" | jq -r '.turn_ended')" = false ] \

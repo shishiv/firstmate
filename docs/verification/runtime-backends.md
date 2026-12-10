@@ -268,12 +268,13 @@ FM_KIRO_SUBAGENT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 bin/fm-test-run
 ok - live: the oracle consult stopped no session and wrote no blocked line (kiro-cli 3.10.0)
 ok - live: the oracle read the token in a session of its own whose record names the ship as parentSessionId (kiro-cli 3.10.0)
 ok - kiro-cli live sub-agent sessions keep their tools and stay out of the ship's lifecycle
-ok - live: the ship's tool calls after its invoke_sub_agent call found the sub-agent's session recorded (kiro-cli 3.10.0)
+ok - live: the ship's tool calls after its invoke_sub_agent call found the sub-agent's session recorded within 10s (kiro-cli 3.10.0)
 ok - live: the ship's turn end while its sub-agent ran named it in running_jobs and told firstmate nothing (kiro-cli 3.10.0)
 ```
 
 The last two lines come from a probe workspace hook that the guard installs beside the ship's own, and were added on 2026-12-10 with the same kiro-cli 3.10.0.
-The ship's own tool calls after its `invoke_sub_agent` call each ran after Kiro had written the sub-agent's `session.json`, so the hook can tell a call under the ship's session id is the ship's own and deliver steering to it.
+Kiro writes the sub-agent's `session.json` close to the ship's next tool call, so the hook can tell a later call under the ship's session id is the ship's own and deliver steering to it.
+On 2026-12-10, in a worker scope with `CPUQuota=100%`, that call started before the record in all 3 runs of the earlier guard, and in 1 of 3 runs of the current one, where the record landed 0.5 s after the call started; such a call holds its steering for a later one, and the guard prints that lag as a note and fails only when no record lands within 10 s.
 The hook keeps a ship or scout busy on a `Stop` whose `running_jobs` lists a job of kind `subagent`, and touches no turn-ended notification until the turn the job's end starts has ended.
 Against the hook from before that change, the guard failed at that step:
 
@@ -286,6 +287,25 @@ Run against the hook from before the fix, the same guard failed and printed the 
 ```text
 blocked [at=<epoch>]: kiro worker session <sub-agent session> stopped: Kiro wrote no request record under <kiro-home>/requests/<sub-agent session>, so the tools it offered could not be checked (kiro-cli 3.10.0); relaunch it with bin/fm-control.sh <id> relaunch
 not ok - kiro-cli 3.10.0: the ship never wrote its oracle's answer within 150s
+```
+
+### Kiro sub-agent job pane, 2026-12-10
+
+Verified on 2026-12-10 against kiro-cli 3.10.0 on Linux, with a ship on `claude-haiku-5.5` and effort `low` in a lab home built by `fm_kiro_build_task_home` and `fm_kiro_install_v3_project_config <workspace> <id> <kiro-home> ship`, in a tmux pane on a private socket; no production home or worker was touched.
+The ship started a `general-task-execution` sub-agent that ran `sleep 60` and then ended its own turn.
+Its `Stop` listed the sub-agent in `running_jobs`, and the hook kept the ship busy.
+While the job ran, the pane showed `⊙ 1 agent running · ctrl+g to view` above the idle composer placeholder `ask a question or describe a task ↵`, with no `Kiro is working` or `esc to cancel` row, so `fm_task_inbox_kiro_pane_idle` read it as idle and a steer is typed as the doorbell.
+Escape on that pane changed nothing on screen; the sub-agent finished its command, and the job's end still started the ship's `[JOB NOTIFICATION]` turn.
+`tests/fm-task-inbox.test.sh` pins the doorbell over that pane portably.
+The live guard refreshes this record after a kiro-cli upgrade:
+
+```sh
+FM_KIRO_SUBAGENT_JOB_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-subagent-job-pane-live-e2e.test.sh
+```
+
+```text
+ok - live: while a ship's background sub-agent runs after its turn ended, the doorbell reads its pane as idle (kiro-cli 3.10.0)
+ok - live: Escape on the ship's idle pane leaves its background sub-agent running, and the job's end still starts the job-notification turn (kiro-cli 3.10.0)
 ```
 
 ### Kiro user agents in the task home, 2026-12-09

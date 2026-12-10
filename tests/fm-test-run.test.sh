@@ -223,6 +223,18 @@ test_task_marker_refuses_the_primary_checkout() {
     || { rm -rf "$tmp"; fail "the runner must still run in a linked task worktree"; }
   assert_present "$linked/ran" "the linked-worktree run did not execute its suite"
 
+  # Marker set, a scratch copy with no linked worktree: no worktree resolves
+  # against it, so it is not the primary and the suite runs.
+  fm_git_init_commit "$tmp/scratch"
+  mkdir -p "$tmp/scratch/bin" "$tmp/scratch/tests"
+  cp "$RUNNER" "$tmp/scratch/bin/fm-test-run.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$tmp/scratch/tests/"
+  printf '#!/usr/bin/env bash\necho "ok - probe suite"\n: >"%s/ran"\n' "$tmp/scratch" > "$tmp/scratch/tests/probe.test.sh"
+  chmod +x "$tmp/scratch/bin/fm-test-run.sh" "$tmp/scratch/tests/probe.test.sh"
+  FM_TASK_ID=probe-task "$tmp/scratch/bin/fm-test-run.sh" tests/probe.test.sh >/dev/null 2>&1 \
+    || { rm -rf "$tmp"; fail "the runner must run in a scratch copy with no linked worktree under a task marker"; }
+  assert_present "$tmp/scratch/ran" "the scratch-copy run did not execute its suite"
+
   # No marker: a person in their own checkout is unaffected.
   "$repo/bin/fm-test-run.sh" tests/probe.test.sh >/dev/null 2>&1 \
     || { rm -rf "$tmp"; fail "an unmarked run in the primary checkout must be unchanged"; }
@@ -237,7 +249,7 @@ test_task_marker_refuses_the_primary_checkout() {
   assert_absent "$repo/ran" "--list must not execute a suite"
 
   rm -rf "$tmp"
-  pass "a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone"
+  pass "a task marker refuses execution in the primary checkout and leaves worktrees, scratch copies, and inspection alone"
 }
 
 test_changed_runner_surfaces_select_their_family() {

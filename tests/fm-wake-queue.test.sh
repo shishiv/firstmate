@@ -4472,20 +4472,56 @@ test_kiro_network_error_stop_is_resumed_until_it_repeats_without_progress() {
   pass "watch kiro: a network error stop read from a quiet session record is resumed once per turn without waking firstmate, and the third in a row without a commit or status escalates"
 }
 
-test_kiro_error_stop_other_than_network_is_not_resumed() {
+# A Stop whose running_jobs lists a sub-agent writes no turn-end notice
+# (bin/fm-kiro-turnend-hook.sh), so a limit stop then shows only in the record.
+test_kiro_turn_limit_stop_with_no_turn_end_notice_is_resumed_from_the_quiet_record() {
+  local dir
+  dir=$(make_kiro_turn_limit_case kiro-turn-limit-subagent)
+  rm -f "$dir/state/k1.turn-ended"
+  kiro_tl_quiet_record "$dir"
+  kiro_tl_rows_leg "$dir" first 1
+  case "$(cat "$dir/send.log" 2>/dev/null)" in
+    "FM_HOME=$dir |k1 |"*"turn limit"*"continue"*) ;;
+    *) fail "a limit stop with no turn-end notice must be resumed by one fm-send steer: $(cat "$dir/send.log" 2>/dev/null)" ;;
+  esac
+  awk -F '\t' -v t="$KIRO_TL_TURN" '$3 == t && $4 == "resumed" && $6 == "-"' "$dir/state/.kiro-turn-limit-k1" | grep -q . \
+    || fail "the resume must be recorded against the stopped turn: $(cat "$dir/state/.kiro-turn-limit-k1")"
+  ! grep -q k1 "$dir/watch-first.out" || fail "a resumed limit stop must not wake firstmate: $(cat "$dir/watch-first.out")"
+  pass "watch kiro: a turn-limit stop whose Stop wrote no turn-end notice, as while a sub-agent runs, is resumed from the quiet session record"
+}
+
+test_kiro_error_stop_other_than_network_wakes_firstmate_once() {
   local dir pid
   dir=$(make_kiro_turn_limit_case kiro-usage-error)
   rm -f "$dir/state/k1.turn-ended"
   kiro_tl_append_error_turn "$dir" spent UsageLimitReachedError CLIENT_ERROR
   kiro_tl_quiet_record "$dir"
-  run_kiro_turn_limit_leg "$dir" spent; pid=$LIVENESS_PID
+  kiro_tl_leg "$dir" spent
+  grep -Fx "check: worker k1 stopped on a Kiro error that supervision does not resume (UsageLimitReachedError: Kiro error text); it waits until firstmate clears the cause and steers or relaunches it" \
+    "$dir/watch-spent.out" >/dev/null || fail "an error stop that is not a network error must wake firstmate naming the error: $(cat "$dir/watch-spent.out" "$dir/watch-spent.err")"
+  [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a usage-limit error stop was resumed: $(cat "$dir/send.log")"
+  awk -F '\t' '$3 == "spent" && $4 == "reported" && $5 == "-"' "$dir/state/.kiro-turn-limit-k1" | grep -q . \
+    || fail "the reported error stop must be recorded: $(cat "$dir/state/.kiro-turn-limit-k1")"
+
+  kiro_tl_quiet_record "$dir"
+  run_kiro_turn_limit_leg "$dir" again; pid=$LIVENESS_PID
   sleep 4
   kill_liveness_leg "$pid"
   drain_liveness_wakes "$dir"
+  ! grep -q "stopped on a Kiro error" "$dir/watch-again.out" || fail "a reported error stop woke firstmate twice: $(cat "$dir/watch-again.out")"
+
+  dir=$(make_kiro_turn_limit_case kiro-usage-error-pool)
+  rm -f "$dir/state/k1.turn-ended"
+  : > "$dir/config/kiro-account-pool"
+  kiro_tl_append_error_turn "$dir" spent UsageLimitReachedError CLIENT_ERROR
+  kiro_tl_quiet_record "$dir"
+  run_kiro_turn_limit_leg "$dir" pool; pid=$LIVENESS_PID
+  sleep 4
+  kill_liveness_leg "$pid"
+  drain_liveness_wakes "$dir"
+  ! grep -q "stopped on a Kiro error" "$dir/watch-pool.out" || fail "a usage-limit stop the account pool relaunches woke firstmate: $(cat "$dir/watch-pool.out")"
   [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a usage-limit error stop was resumed: $(cat "$dir/send.log")"
-  [ -e "$dir/state/.kiro-turn-limit-k1" ] && [ ! -s "$dir/state/.kiro-turn-limit-k1" ] \
-    || fail "an error stop that is not a network error must be marked read with no ledger row"
-  pass "watch kiro: an error stop that is not a network error is read but not resumed"
+  pass "watch kiro: an error stop that is not a network error wakes firstmate once naming the error, is not resumed, and a usage limit is left to a configured account pool"
 }
 
 test_kiro_network_error_resumes_a_secondmate_fire_and_forget() {
@@ -4633,5 +4669,6 @@ test_kiro_turn_limit_resume_keeps_an_open_decision_open
 test_kiro_turn_limit_reports_a_failed_resume
 test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn
 test_kiro_network_error_stop_is_resumed_until_it_repeats_without_progress
-test_kiro_error_stop_other_than_network_is_not_resumed
+test_kiro_turn_limit_stop_with_no_turn_end_notice_is_resumed_from_the_quiet_record
+test_kiro_error_stop_other_than_network_wakes_firstmate_once
 test_kiro_network_error_resumes_a_secondmate_fire_and_forget

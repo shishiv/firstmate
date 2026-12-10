@@ -73,6 +73,7 @@ A home whose `config/kiro-oracle` first line is `off` gets no oracle for any wor
 Absent or any other content keeps the oracle on, and the file is home-local and not inherited ([`docs/configuration.md`](../../../../../docs/configuration.md) "Kiro worker oracle").
 `../../../../../docs/verification/runtime-backends.md` records the live run and its Opus dispatch evidence, and `tests/fm-kiro-harness.test.sh` pins the grants.
 From kiro-cli 3.10.0 the oracle and every other sub-agent run as Kiro sessions of their own in the background, which `../../../../../bin/fm-kiro-turnend-hook.sh` keeps out of the worker's tool check and lifecycle, and a ship or scout whose turn ends while one works stays busy until the job's end starts its next turn (its header's "Sub-agent sessions").
+In that wait its pane shows the idle composer, so a steer is typed as the doorbell, and Escape there leaves the job running ([verification](../../../../../docs/verification/runtime-backends.md#kiro-sub-agent-job-pane-2026-12-10)).
 
 ## Hook commands
 
@@ -102,9 +103,9 @@ The authoritative turn-end signal is the `stop` hook above, not this rendered fa
 kiro-cli 3.8.2 and 3.10.0 end a turn after 300 model requests, the chat agent's fixed iteration limit, whether or not the work is done, and the TUI then shows `The turn stopped at its execution limit`.
 The `Stop` hook fires first and its payload names no stop reason; Kiro then writes that turn's `turn_end` record with `stopReason` `max_turn_requests` to `KIRO_HOME/sessions/<workspace-hash>/<session>/messages.jsonl`, and a `{"decision":"block"}` reply does not continue a turn at that limit, so only a new prompt resumes it ([verification](../../../../../docs/verification/runtime-backends.md#kiro-turn-limit-2026-12-09)).
 `kiro_turn_limit_tick` in `../../../../../bin/fm-watch.sh` reads that record after each local ship, scout, or secondmate turn end, steers it to continue, and escalates a repeat with no new commit or status line as stuck; its header's `check: worker|secondmate <id> stopped at Kiro's turn limit ...` entries own the outcomes.
-The primary's own limit stops belong to the doorbell owner, `../../../../../bin/fm-primary-doorbell.sh`, which rings a constant turn-limit line into the primary pane; its header's "KIRO TURN LIMIT" section owns that path, and a remote secondmate's stops are not resumed.
+The primary's own limit and network-error stops belong to the doorbell owner, `../../../../../bin/fm-primary-doorbell.sh`, which rings a constant line for each into the primary pane, a network-error stop only while the owner runs; its header's "KIRO TURN LIMIT" section owns that path, and a remote secondmate's stops are not resumed.
 A turn that ends on a network error records `turn_end` with `stopReason` `error` beside a `displayError` naming the error, and kiro-cli 3.10.0 runs no `Stop` hook for it, so nothing touches the turn-end marker ([verification](../../../../../docs/verification/runtime-backends.md#kiro-network-error-2026-12-10)).
-The same tick reads that record once it has been quiet, resumes a network error the same way under the same repeat bound, and leaves any other error stop, such as a spent usage limit, to supervision; the header's `... on a Kiro network error ...` entries own those outcomes.
+The same tick reads that record once it has been quiet, resumes a network error the same way under the same repeat bound, and wakes firstmate once for any other error stop, such as a spent usage limit or an expired login, naming the error; the header's `... on a Kiro network error ...` and `... on a Kiro error ...` entries own those outcomes.
 The `# Kiro turn limit` section of the worker's launch brief tells the worker the limit exists and to keep its work resumable.
 
 ## Primary integration

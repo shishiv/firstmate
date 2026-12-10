@@ -54,7 +54,9 @@
 # PostToolUse and by every prompt and turn end); once Kiro's records name the
 # worker's session as a sub-agent session's parent, its sub-agents have
 # sessions of their own, which never get steering (Sub-agent sessions, below),
-# so the worker's own calls drop those markers and deliver. An idle
+# so the worker's own calls drop those markers and deliver. Kiro 3.10.0 can
+# write that record after the worker's next call has started, so that call
+# still holds its steering for a later one. An idle
 # worker makes no tool calls; its doorbell stays the typed one
 # (bin/fm-task-inbox-lib.sh). A turn
 # that a doorbell started (.fm-kiro-doorbell-turn, written by UserPromptSubmit
@@ -224,7 +226,7 @@ KIRO_DOORBELL_PUBLISHED='KIRO_PRIMARY_ENDPOINT: structural wake doorbell publish
 # fallback from the exit status (bin/fm-primary-doorbell.sh header).
 # [--turn start|end] reports main's turn boundary, which the owner's
 # ring-refusal clock uses to ignore refusals while main is mid-turn.
-kiro_primary_doorbell_owner_ensure() {  # [--turn start|end]
+kiro_primary_doorbell_owner_ensure() {  # [--turn start|end [--session <id>]]
   "$SCRIPT_DIR/fm-primary-doorbell.sh" ensure "$@" </dev/null >/dev/null 2>&1
 }
 
@@ -329,7 +331,7 @@ if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
       fi
       kiro_primary_endpoint_ensure 1
       kiro_primary_mirror
-      kiro_primary_doorbell_owner_ensure --turn start || true
+      kiro_primary_doorbell_owner_ensure --turn start --session "$(payload_field session_id)" || true
       kiro_primary_doorbell_note
       # The queue remains durable until the model runs the exact
       # WAKE_ACK_REQUIRED command this drain prints after handling its context.
