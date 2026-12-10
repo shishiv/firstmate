@@ -72,6 +72,7 @@ A home whose `config/kiro-oracle` first line is `off` gets no oracle for any wor
 Absent or any other content keeps the oracle on, and the file is home-local and not inherited ([`docs/configuration.md`](../../../../../docs/configuration.md) "Kiro worker oracle").
 `../../../../../docs/verification/runtime-backends.md` records the live run and its Opus dispatch evidence, and `tests/fm-kiro-harness.test.sh` pins the grants.
 From kiro-cli 3.10.0 the oracle and every other sub-agent run as Kiro sessions of their own in the background, which `../../../../../bin/fm-kiro-turnend-hook.sh` keeps out of the worker's tool check and lifecycle, and a ship or scout whose turn ends while one works stays busy until the job's end starts its next turn (its header's "Sub-agent sessions").
+In that wait its pane shows the idle composer, so a steer is typed as the doorbell, and Escape there leaves the job running ([verification](../../../../../docs/verification/runtime-backends.md#kiro-sub-agent-job-pane-2026-12-10)).
 
 ## Hook commands
 

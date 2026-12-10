@@ -389,7 +389,7 @@ family_for_basename() {
     fm-kiro-resume-live-e2e.test.sh|fm-kiro-primary-live-e2e.test.sh|\
     fm-kiro-host-mirror-live-e2e.test.sh|fm-kiro-supervision-host-live-e2e.test.sh|\
     fm-kiro-afk-host-live-e2e.test.sh|fm-kiro-agent-exit-live-e2e.test.sh|\
-    fm-kiro-subagent-live-e2e.test.sh|\
+    fm-kiro-subagent-live-e2e.test.sh|fm-kiro-subagent-job-pane-live-e2e.test.sh|\
     fm-pi-seeded-home-trust-live-e2e.test.sh|\
     fm-herdr-version-floor-live-e2e.test.sh|\
     fm-herdr-projected-cd-live-e2e.test.sh|\
@@ -735,6 +735,7 @@ tests/fm-codex-account-quota.test.sh 994
 tests/fm-kiro-afk-host-live-e2e.test.sh 190
 tests/fm-kiro-agent-exit-live-e2e.test.sh 50
 tests/fm-kiro-subagent-live-e2e.test.sh 50
+tests/fm-kiro-subagent-job-pane-live-e2e.test.sh 50
 tests/fm-kiro-turn-limit-live-e2e.test.sh 50
 tests/fm-kiro-network-error-live-e2e.test.sh 50
 tests/fm-kiro-host-mirror-live-e2e.test.sh 189

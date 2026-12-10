@@ -994,7 +994,9 @@ kiro_capture() {  # <path> <composer-row> [above]
 }
 
 # A Kiro busy record over an idle composer is a turn end Kiro's Stop hook never
-# reported (Escape interrupts fire none), so the doorbell is typed; the same
+# reported (Escape interrupts fire none), or a ship's turn that ended while its
+# background sub-agent runs (kiro-cli 3.10.0 then draws `⊙ 1 agent running`
+# above the idle composer), so the doorbell is typed; the same
 # record over a running turn still defers to in-turn delivery. Either signal
 # alone - the placeholder or the absence of a busy anchor - keeps the deferral.
 test_ring_types_doorbell_over_a_stale_kiro_busy_record() {
@@ -1008,6 +1010,7 @@ test_ring_types_doorbell_over_a_stale_kiro_busy_record() {
   printf 'v1 gen=g1 seq=1 state=busy source=kiro-hook event=user-prompt-submit ts=1\n' > "$state/t1.busy-state"
   rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "please continue")
   idle=$(kiro_capture "$dir/idle.capture" '›  ask a question or describe a task ↵')
+  job=$(kiro_capture "$dir/job.capture" '›  ask a question or describe a task ↵' ' ⊙ 1 agent running · ctrl+g to view')
   busy=$(kiro_capture "$dir/busy.capture" '›  Kiro is working · 5s · Type to steer · Ctrl+S to queue')
   tool=$(kiro_capture "$dir/tool.capture" '›  Kiro is working · 9s · Type to steer · Ctrl+S to queue' '  esc to cancel')
   anchored=$(kiro_capture "$dir/anchored.capture" '›  ask a question or describe a task ↵' '  esc to cancel')
@@ -1025,6 +1028,9 @@ test_ring_types_doorbell_over_a_stale_kiro_busy_record() {
   grep -qF 'Firstmate instruction waiting' "$log" \
     || fail "a busy record over Kiro's idle composer did not get the doorbell:"$'\n'"$(cat "$log")"
   grep -q 'state=busy' "$state/t1.busy-state" || fail "the ring must not rewrite the busy record"
+  ring_kiro "$job"
+  [ "$rc" = 0 ] && grep -qF 'Firstmate instruction waiting' "$log" \
+    || fail "a busy record over Kiro's idle composer with a background sub-agent running must ring (0), got $rc:"$'\n'"$(cat "$log")"
   for capture in "$busy" "$tool" "$anchored" "$bare"; do
     ring_kiro "$capture"
     [ "$rc" = 5 ] || fail "a busy record over ${capture##*/} must defer to in-turn delivery (5), got $rc"
@@ -1035,7 +1041,7 @@ test_ring_types_doorbell_over_a_stale_kiro_busy_record() {
     || fail "the anchored fixture must carry the placeholder and a busy anchor"
   ! grep -qE 'ask a question|Kiro is working|esc to cancel' "$bare" \
     || fail "the bare fixture must carry neither the placeholder nor a busy anchor"
-  pass "inbox: a Kiro busy record over the idle composer gets the doorbell; a running turn still defers"
+  pass "inbox: a Kiro busy record over the idle composer, also with a background sub-agent running, gets the doorbell; a running turn still defers"
 }
 
 # The watcher's busy deferral reads the same proof: a Kiro worker whose record

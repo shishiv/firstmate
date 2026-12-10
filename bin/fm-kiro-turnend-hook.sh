@@ -54,7 +54,9 @@
 # PostToolUse and by every prompt and turn end); once Kiro's records name the
 # worker's session as a sub-agent session's parent, its sub-agents have
 # sessions of their own, which never get steering (Sub-agent sessions, below),
-# so the worker's own calls drop those markers and deliver. An idle
+# so the worker's own calls drop those markers and deliver. Kiro 3.10.0 can
+# write that record after the worker's next call has started, so that call
+# still holds its steering for a later one. An idle
 # worker makes no tool calls; its doorbell stays the typed one
 # (bin/fm-task-inbox-lib.sh). A turn
 # that a doorbell started (.fm-kiro-doorbell-turn, written by UserPromptSubmit
