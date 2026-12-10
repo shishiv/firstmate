@@ -94,12 +94,13 @@
 # above (verified live on 3.10.0, docs/verification/runtime-backends.md).
 # A sub-agent runs in the background: the worker's invoke_sub_agent call gets
 # no PostToolUse, the worker's turn may end while it works, and its end starts
-# the worker's next turn as a prompt. A worker Stop whose running_jobs lists a
-# job of kind "subagent" is therefore no turn end: the worker stays busy, its
+# the worker's next turn as a prompt. A ship or scout Stop whose running_jobs
+# lists a job of kind "subagent" is therefore no turn end: the worker stays busy, its
 # progress is refreshed, and no turn-ended notification is written, so
 # firstmate's busy-turn bound, not an idle verdict, judges the wait. A
 # background job of any other kind, such as a shell, may never end and leaves
-# that Stop an ordinary turn end.
+# that Stop an ordinary turn end, and so does a second mate's Stop, because its
+# parent exempts a busy mate from the wake-loop stall alarm.
 #
 # Task binding: the per-task KIRO_HOME (--kiro-home, else the inherited
 # KIRO_HOME) holds the isolated-home pointer whose token must match its
@@ -594,10 +595,15 @@ kiro_subagent_in_flight() {
   return 0
 }
 
-# Whether this Stop leaves a sub-agent of this session running: kiro-cli 3.10.0
-# lists it in the payload's running_jobs with kind "subagent".
+# Whether this Stop leaves a sub-agent of this ship or scout running: kiro-cli
+# 3.10.0 lists it in the payload's running_jobs with kind "subagent". A second
+# mate's turn end stays ordinary, because its parent reads a busy mate as one
+# that need not drain its wakes.
 kiro_stop_awaits_subagent() {
-  printf '%s' "$PAYLOAD" | jq -e 'any(.running_jobs[]?; .kind == "subagent")' >/dev/null 2>&1
+  printf '%s' "$PAYLOAD" | jq -e 'any(.running_jobs[]?; .kind == "subagent")' >/dev/null 2>&1 || return 1
+  # shellcheck source=bin/fm-meta-lib.sh
+  . "$SCRIPT_DIR/fm-meta-lib.sh" || return 1
+  [ "$(fm_meta_get "$KIRO_TASK_STATE/$KIRO_TASK_ID.meta" kind)" != secondmate ]
 }
 
 # The in-turn steering delivery described in the header.

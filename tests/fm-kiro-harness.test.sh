@@ -695,6 +695,17 @@ test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone(
   case "$(cat "$subagent_state/$id.busy-state")" in *' state=idle '*) ;; *) fail "the worker's Stop after its sub-agent ended must close the turn: $(cat "$subagent_state/$id.busy-state")" ;; esac
   rm -f "$subagent_state/$id.turn-ended"
 
+  # A second mate's turn end stays ordinary while its sub-agent works, because
+  # its parent reads a busy mate as one that need not drain its wakes.
+  cp "$subagent_state/$id.meta" "$CASE_DIR/ship.meta"
+  printf 'kind=secondmate\n' >> "$subagent_state/$id.meta"
+  drive_kiro_json dump < "$fx/hooks/worker-user-prompt-job-notification.json" >/dev/null
+  drive_kiro_json dump < "$fx/hooks/worker-stop-subagent-running.json" >/dev/null
+  assert_present "$subagent_state/$id.turn-ended" "a second mate's Stop with a sub-agent running must reach its parent as a turn end"
+  case "$(cat "$subagent_state/$id.busy-state")" in *' state=idle '*) ;; *) fail "a second mate's Stop with a sub-agent running must close its turn: $(cat "$subagent_state/$id.busy-state")" ;; esac
+  rm -f "$subagent_state/$id.turn-ended"
+  cp "$CASE_DIR/ship.meta" "$subagent_state/$id.meta"
+
   # The worker's own safety stays: a session with no parent in Kiro's record and
   # no request record is still stopped and reported once.
   mkdir -p "$kh/sessions/$bucket/sess_fresh"
