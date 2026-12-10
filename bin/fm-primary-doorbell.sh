@@ -52,10 +52,11 @@
 # daemon starts from a published downtime rather than a second live owner.
 #
 # Usage:
-#   fm-primary-doorbell.sh ensure [--turn start|end]
+#   fm-primary-doorbell.sh ensure [--turn start|end [--session <id>]]
 #                                   idempotently start the owner; prints one line
 #                                   (--turn records main's turn boundary first;
-#                                   the Kiro hooks pass it):
+#                                   the Kiro hooks pass it, and the Stop hook's
+#                                   --session queues a turn-limit check):
 #     doorbell-owner: started pid=<N>        exit 0
 #     doorbell-owner: running pid=<N>        exit 0
 #     doorbell-owner: running pid=<N> - ring refused for <S>s since <HH:MM> (<cause>)
@@ -84,6 +85,29 @@
 # output) is a failed start whose queued main rows are rung, the failure
 # direction the host design gives every wake it cannot finish.
 #
+# KIRO TURN LIMIT. Kiro ends a turn after a fixed number of model requests and
+# records that end as stopReason max_turn_requests a few milliseconds after its
+# Stop hooks finish, so the Stop hook cannot see it; only a new prompt resumes
+# the session (docs/verification/runtime-backends.md "Kiro turn limit"). The
+# Stop hook's `ensure --turn end --session <id>` queues one check of that
+# session in state/.primary-turn-limit-pending, unless this is a secondmate
+# home (its parent's watcher resumes it, bin/fm-watch.sh) or the session is a
+# sub-agent's. `ensure` starts the owner for a queued check even when the home
+# needs no supervision, and the owner, which never starts a watcher cycle for
+# it, stays until the check resolves. Each poll in which no ring went out reads
+# the newest turn boundary of the session's record under
+# state/.kiro-primary-home: a turn started after the stop means someone already
+# resumed it, and an end not yet recorded is waited for up to 120s. A limit
+# stop rings one constant turn-limit line through the same composer check as
+# the doorbell while main sits idle, retried on later polls while refused.
+# When FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) limit stops come in a row with
+# no other turn end between them, that stop is not rung: the owner raises one
+# desktop notification instead. state/.primary-turn-limit records each handled
+# limit stop as `<epoch>\t<session>\t<turn>\t<resumed|escalated>`, and the
+# first normal end after one as `normal`. In away
+# mode the owner is gone, so a limit stop waits for the next injected prompt,
+# which supersedes the check.
+#
 # Called by bin/fm-kiro-turnend-hook.sh on SessionStart and on every primary
 # UserPromptSubmit and Stop, and by the model only as the one repair command
 # the protocol names.
@@ -94,7 +118,9 @@
 # owner pid and identity, then the pane's last 8 rows as the owner read them),
 # .primary-turn (main's last turn boundary from `ensure --turn`),
 # .primary-doorbell-note (supervision-host lines for the next doorbell turn;
-# the hook that attaches it prints only its newest 8 KB).
+# the hook that attaches it prints only its newest 8 KB),
+# .primary-turn-limit-pending (the queued turn-limit check: epoch, session) and
+# .primary-turn-limit (its ledger; KIRO TURN LIMIT above).
 #
 # Tunables: FM_PRIMARY_DOORBELL_POLL (seconds between polls, default 1; a
 # fraction such as 0.2 is accepted),
@@ -118,6 +144,9 @@ OWNER_LOCK="$STATE/.primary-doorbell.lock"
 FAILURE_RECORD="$STATE/.primary-doorbell-failed"
 REFUSED_RECORD="$STATE/.primary-doorbell-refused"
 TURN_RECORD="$STATE/.primary-turn"
+TURN_LIMIT_PENDING="$STATE/.primary-turn-limit-pending"
+TURN_LIMIT_LEDGER="$STATE/.primary-turn-limit"
+TURN_LIMIT_END_MISSING_SECS=120
 WAKE_RE='^(signal:|stale:|check:|heartbeat($|:))'
 
 positive_int() {  # <value> <default>
@@ -131,6 +160,7 @@ READY_TIMEOUT=$(positive_int "${FM_PRIMARY_DOORBELL_READY_TIMEOUT:-}" 20)
 RETRY_LIMIT=$(positive_int "${FM_PRIMARY_DOORBELL_RETRY_LIMIT:-}" 5)
 FAILURE_COOLDOWN=$(positive_int "${FM_PRIMARY_DOORBELL_FAILURE_COOLDOWN:-}" 300)
 REFUSED_NOTIFY=$(positive_int "${FM_PRIMARY_DOORBELL_REFUSED_NOTIFY:-}" 300)
+TURN_LIMIT_MAX_STOPS=$(positive_int "${FM_KIRO_TURN_LIMIT_MAX_STOPS:-}" 3)
 
 [ -d "$STATE" ] || { echo "doorbell-owner: FAILED - state directory $STATE is absent"; exit 1; }
 
@@ -140,6 +170,9 @@ REFUSED_NOTIFY=$(positive_int "${FM_PRIMARY_DOORBELL_REFUSED_NOTIFY:-}" 300)
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
+# shellcheck source=bin/fm-kiro-lib.sh
+. "$SCRIPT_DIR/fm-kiro-lib.sh"
+KIRO_PRIMARY_HOME=$(fm_kiro_primary_home "$STATE")
 
 # The live owner's pid, or fail. A lock whose recorded pid is dead or whose
 # recorded identity no longer matches is not a live owner.
@@ -199,6 +232,95 @@ record_turn() {  # <start|end>
   fi
 }
 
+# ---- Kiro turn limit (header "KIRO TURN LIMIT") ---------------------------
+
+turn_limit_record() {  # <session>  -> the session's messages.jsonl, or fail
+  local f
+  for f in "$KIRO_PRIMARY_HOME"/sessions/*/"$1"/messages.jsonl; do
+    [ -f "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+
+turn_limit_queue() {  # <session>
+  local session=$1 meta tmp
+  case "$session" in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  [ ! -e "$FM_HOME/.fm-secondmate-home" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  for meta in "$KIRO_PRIMARY_HOME"/sessions/*/"$session"/session.json; do
+    [ -f "$meta" ] || continue
+    [ -z "$(jq -r '.parentSessionId // empty' "$meta" 2>/dev/null)" ] || return 0
+  done
+  tmp=$(mktemp "$TURN_LIMIT_PENDING.XXXXXX") || return 0
+  if ! { printf '%s\t%s\n' "$(date +%s)" "$session" > "$tmp" && mv -f "$tmp" "$TURN_LIMIT_PENDING"; }; then
+    rm -f "$tmp"
+  fi
+}
+
+turn_limit_pending() { [ -f "$TURN_LIMIT_PENDING" ]; }
+
+turn_limit_settle() {  # <session> <turn> [<outcome>]
+  [ -z "${3:-}" ] || printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" "$3" >> "$TURN_LIMIT_LEDGER" 2>/dev/null || true
+  rm -f "$TURN_LIMIT_PENDING" 2>/dev/null || true
+}
+
+turn_limit_alarm() {
+  command -v notify-send >/dev/null 2>&1 || return 0
+  ( timeout 10 notify-send --urgency=critical --app-name=Firstmate \
+      "Firstmate: the main session stopped at Kiro's turn limit" \
+      "It stopped at Kiro's turn limit $TURN_LIMIT_MAX_STOPS times in a row without finishing a turn, so it was not resumed again. Check what it is doing and continue it by hand." ) \
+    </dev/null >/dev/null 2>&1 &
+}
+
+# One step of the queued check; a refused ring leaves it queued.
+turn_limit_poll() {
+  local stop_at session record btype turn_id stop at streak
+  turn_limit_pending || return 0
+  IFS=$'\t' read -r stop_at session < "$TURN_LIMIT_PENDING" 2>/dev/null || stop_at=
+  case "$stop_at:$session" in
+    *[!0-9]*:*|:*|*:|*:*[!A-Za-z0-9._-]*) turn_limit_settle - -; return 0 ;;
+  esac
+  btype='' turn_id='' stop='' at=0
+  if record=$(turn_limit_record "$session"); then
+    IFS=$'\t' read -r btype turn_id stop at <<EOF
+$(fm_kiro_last_turn_boundary "$record")
+EOF
+  fi
+  case "$at" in ''|*[!0-9]*) at=0 ;; esac
+  if [ "$btype" = turn_start ] && [ "$at" -ge "$stop_at" ]; then
+    turn_limit_settle "$session" -
+    return 0
+  fi
+  if [ "$btype" != turn_end ] || [ "$at" -lt "$stop_at" ]; then
+    [ $(( $(date +%s) - stop_at )) -lt "$TURN_LIMIT_END_MISSING_SECS" ] || turn_limit_settle "$session" -
+    return 0
+  fi
+  case "$turn_id" in ''|-|*[!A-Za-z0-9._-]*) turn_limit_settle "$session" -; return 0 ;; esac
+  if awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$TURN_LIMIT_LEDGER" 2>/dev/null; then
+    turn_limit_settle "$session" -
+    return 0
+  fi
+  # A normal end is recorded only after a limit stop, which keeps the ledger
+  # one row per limit stop plus one per streak it breaks.
+  if [ "$stop" != max_turn_requests ]; then
+    if [ "$(tail -n 1 "$TURN_LIMIT_LEDGER" 2>/dev/null | cut -f4)" = normal ] || [ ! -s "$TURN_LIMIT_LEDGER" ]; then
+      turn_limit_settle "$session" -
+    else
+      turn_limit_settle "$session" "$turn_id" normal
+    fi
+    return 0
+  fi
+  streak=$(awk -F '\t' '{ n = ($4 == "resumed") ? n + 1 : 0 } END { print n + 1 }' "$TURN_LIMIT_LEDGER" 2>/dev/null) || streak=1
+  if [ "$streak" -ge "$TURN_LIMIT_MAX_STOPS" ]; then
+    turn_limit_alarm
+    turn_limit_settle "$session" "$turn_id" escalated
+    return 0
+  fi
+  turn_idle_since >/dev/null || return 0
+  fm_primary_endpoint_ring_kiro "$STATE" "$FM_ROOT" "$FM_HOME" turn-limit || return 0
+  turn_limit_settle "$session" "$turn_id" resumed
+}
+
 failure_cooling_down() {
   local at now
   [ -f "$FAILURE_RECORD" ] || return 1
@@ -212,10 +334,16 @@ failure_cooling_down() {
 cmd_ensure() {
   local pid i refused
   case "${1:-}" in
-    --turn) case "${2:-}" in start|end) record_turn "$2" ;; esac ;;
+    --turn)
+      case "${2:-}" in start|end) record_turn "$2" ;; esac
+      [ "${2:-}" != end ] || [ "${3:-}" != --session ] || turn_limit_queue "${4:-}"
+      ;;
   esac
   if [ -e "$STATE/.afk" ]; then echo "doorbell-owner: away mode"; return 0; fi
-  if ! fm_supervision_needed "$STATE" "$GRACE"; then echo "doorbell-owner: not needed"; return 0; fi
+  if ! fm_supervision_needed "$STATE" "$GRACE" && ! turn_limit_pending; then
+    echo "doorbell-owner: not needed"
+    return 0
+  fi
   if ! fm_primary_endpoint_load "$STATE" "$FM_ROOT" "$FM_HOME"; then
     echo "doorbell-owner: unavailable - state/.primary-endpoint does not name this home's live lock-owning primary"
     return 3
@@ -540,7 +668,7 @@ owner_close() {
 }
 
 cmd_run() {
-  local ready
+  local ready rang
   reclaim_reused_owner_lock
   fm_lock_try_acquire "$OWNER_LOCK" || exit 0
   trap owner_cleanup EXIT
@@ -579,7 +707,7 @@ cmd_run() {
             continue
             ;;
         esac
-      elif [ "$RING_WANTED" -eq 0 ]; then
+      elif [ "$RING_WANTED" -eq 0 ] && ! turn_limit_pending; then
         exit 0
       fi
     fi
@@ -588,9 +716,12 @@ cmd_run() {
       continue
     fi
     [ "$STOP_AFTER_RING" -eq 1 ] || want_ring_for_new_rows
-    if [ "$RING_WANTED" -eq 1 ] && ring_if_pending && [ "$STOP_AFTER_RING" -eq 1 ]; then
-      exit 1
+    rang=0
+    if [ "$RING_WANTED" -eq 1 ] && ring_if_pending; then
+      [ "$STOP_AFTER_RING" -eq 0 ] || exit 1
+      rang=1
     fi
+    [ "$rang" -eq 1 ] || [ "$STOP_AFTER_RING" -eq 1 ] || turn_limit_poll
     sleep "$POLL"
   done
 }

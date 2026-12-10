@@ -4386,15 +4386,40 @@ test_kiro_turn_limit_reports_a_failed_resume() {
   pass "watch kiro: a failed turn-limit resume wakes firstmate and is recorded"
 }
 
-test_kiro_turn_limit_leaves_a_secondmate_alone() {
-  local dir pid
+test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn() {
+  local dir ledger
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-secondmate secondmate)
-  run_kiro_turn_limit_leg "$dir" secondmate; pid=$LIVENESS_PID
-  sleep 3
-  kill_liveness_leg "$pid"
-  [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a secondmate was resumed: $(cat "$dir/send.log")"
-  [ ! -e "$dir/state/.kiro-turn-limit-k1" ] || fail "a secondmate's turn end was ledgered"
-  pass "watch kiro: a secondmate's turn-limit stop is never touched"
+  ledger="$dir/state/.kiro-turn-limit-k1"
+
+  kiro_tl_quiet_leg "$dir" first
+  case "$(cat "$dir/send.log" 2>/dev/null)" in
+    "FM_HOME=$dir |k1 |--fire-and-forget |"*"turn limit"*"needs no reply"*) ;;
+    *) fail "a secondmate's limit stop must be resumed by one fire-and-forget steer, so no reply is expected: $(cat "$dir/send.log" 2>/dev/null)" ;;
+  esac
+  grep -Eq '^FM_HOME=[^|]* [|]k1 [|]--fire-and-forget [|][0-9a-f]{16} [|]' "$dir/send.log" \
+    || fail "the fire-and-forget steer must carry a 16-hex delivery id: $(cat "$dir/send.log")"
+
+  kiro_tl_next_turn "$dir" turn-2
+  kiro_tl_quiet_leg "$dir" second
+  kiro_tl_next_turn "$dir" turn-normal end_turn
+  kiro_tl_leg "$dir" normal
+  awk -F '\t' '$3 == "turn-normal" && $4 == "normal"' "$ledger" | grep -q . \
+    || fail "a secondmate's normal turn end must be recorded: $(cat "$ledger")"
+  grep -q 'k1.turn-ended' "$dir/watch-normal.out" \
+    || fail "a secondmate's normal turn end must still reach the signal scan: $(cat "$dir/watch-normal.out" "$dir/watch-normal.err")"
+
+  kiro_tl_next_turn "$dir" turn-3
+  kiro_tl_quiet_leg "$dir" third
+  [ "$(kiro_tl_sends "$dir")" -eq 3 ] \
+    || fail "a finished turn must restart the secondmate's count, so its third limit stop is resumed: $(cat "$dir/send.log")"
+  kiro_tl_next_turn "$dir" turn-4
+  kiro_tl_quiet_leg "$dir" fourth
+  kiro_tl_next_turn "$dir" turn-5
+  kiro_tl_leg "$dir" fifth
+  grep -Fx "check: secondmate k1 stopped at Kiro's turn limit 3 times in a row with no finished turn, new commit, or status line; not resumed again - recover it as a stuck secondmate" \
+    "$dir/watch-fifth.out" >/dev/null || fail "a secondmate's third stop in a row must escalate to its parent: $(cat "$dir/watch-fifth.out" "$dir/watch-fifth.err")"
+  [ "$(kiro_tl_sends "$dir")" -eq 4 ] || fail "an escalated secondmate stop was resumed: $(cat "$dir/send.log")"
+  pass "watch kiro: a secondmate's limit stop is resumed fire-and-forget without a wake, a finished turn restarts its count, and the third stop in a row escalates"
 }
 
 test_branch_grant_requires_lock_acquisition
@@ -4488,4 +4513,4 @@ test_kiro_turn_limit_resumes_an_end_that_lands_on_a_later_cycle
 test_kiro_turn_limit_resumes_a_stop_after_the_cycle_tick_without_a_wake
 test_kiro_turn_limit_resume_keeps_an_open_decision_open
 test_kiro_turn_limit_reports_a_failed_resume
-test_kiro_turn_limit_leaves_a_secondmate_alone
+test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn

@@ -724,7 +724,7 @@ fm_session_lock_owned_by_self "$STATE" || exit 0
 if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
   kiro_primary_mirror
   kiro_primary_endpoint_ensure 0
-  kiro_primary_doorbell_owner_ensure --turn end
+  kiro_primary_doorbell_owner_ensure --turn end --session "$HOOK_SESSION_ID"
   # Only a primary with no loadable endpoint (exit 3) falls back to the plain
   # arm below; a cooling-down or failed owner already rang its own notice.
   [ "$?" -eq 3 ] || exit 0
