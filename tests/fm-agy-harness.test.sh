@@ -628,7 +628,8 @@ EOF
 # case's fakes, so a missing-agy case would find a real agy.
 NODE_BIN=$(command -v node) || fail "test needs node"
 NODE_BIN_DIR="$TMP_ROOT/node-bin"
-mkdir -p "$NODE_BIN_DIR" && ln -sf "$NODE_BIN" "$NODE_BIN_DIR/node" || fail "cannot stage node for the base PATH"
+mkdir -p "$NODE_BIN_DIR" || fail "cannot stage node for the base PATH"
+ln -sf "$NODE_BIN" "$NODE_BIN_DIR/node" || fail "cannot stage node for the base PATH"
 BASE_PATH=${FM_TEST_BASE_PATH:-$NODE_BIN_DIR:/usr/bin:/bin:/usr/sbin:/sbin}
 
 run_agy_spawn() {

@@ -45,13 +45,14 @@ TMP_ROOT=$(fm_test_tmproot fm-backend-tests)
 SPAWN_HOME="$TMP_ROOT/user-home"
 mkdir -p "$SPAWN_HOME"
 
-# Ambient Herdr-app/hc markers are scrubbed for the whole suite: a developer
-# running these tests inside a real hc terminal, or beside a live Herdr.app
-# window on this host, would otherwise leak an app detection into the many
-# "undetected" expectations below (mirrors FAKE_NONDARWIN_BIN's cmux role).
-# Per-case fixtures set their own HERDR_APP_HOME / HC_TERMINAL_* claims and
-# pin XDG_RUNTIME_DIR to name the core a spawn would bind.
-unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SESSION HERDR_APP_HOME FM_HC_SOCKET
+# Ambient Herdr-app markers are scrubbed for the whole suite (tests/lib.sh
+# already clears the hc terminal identity): a developer running these tests
+# beside a live Herdr.app window on this host would otherwise leak an app
+# detection into the many "undetected" expectations below (mirrors
+# FAKE_NONDARWIN_BIN's cmux role). Per-case fixtures set their own
+# HERDR_APP_HOME / HC_TERMINAL_* claims and pin XDG_RUNTIME_DIR to name the
+# core a spawn would bind.
+unset HERDR_APP_HOME FM_HC_SOCKET
 export XDG_CONFIG_HOME="$TMP_ROOT/xdg-config-null"
 mkdir -p "$XDG_CONFIG_HOME"
 

@@ -663,6 +663,7 @@ test_kiro_served_pid_proves_ownership_through_the_endpoint() {
     FM_SUPERVISION_HOST_PRIMARY=kiro-cli FM_SUPERVISION_HOST_SERVED_PID="$kiro" \
     "$HOST" park > "$home/host.out" 2>&1 &
   printf '%s\n' "$!" >> "$home/claude-pids"
+  # shellcheck disable=SC2329 # Invoked by name through wait_until.
   first_line() { grep -qE '^(watcher: |supervision-host)' "$home/host.out"; }
   wait_until 300 first_line || fail "kiro served: the host printed nothing: $(cat "$home/host.out")"
   assert_no_re 'stood down' "$home/host.out" "a host serving the endpoint's lock owner stood down"

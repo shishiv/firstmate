@@ -2188,13 +2188,13 @@ exit 0
 SH
   chmod +x "$fakebin/shellcheck"
 
-  # A 3s first attempt leaves about 3s of the 6s deadline, so the retry is
-  # killed there; a fresh deadline would let the root run for about 9s.
+  # A 6s first attempt leaves about 4s of the 10s deadline, so the retry is
+  # killed there; a fresh deadline would let the root run for at least 16s.
   : > "$log"
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_LINT_JOBS=1 FM_LINT_REQUIRE_BOUNDS=1 \
-    FM_LINT_ROOT_SECONDS=6 FM_LINT_ROOT_GRACE=1 \
-    FM_TEST_ATTEMPT_LOG="$log" FM_TEST_FIRST_SECS=3 \
+    FM_LINT_ROOT_SECONDS=10 FM_LINT_ROOT_GRACE=1 \
+    FM_TEST_ATTEMPT_LOG="$log" FM_TEST_FIRST_SECS=6 \
     "$LINT" --telemetry "$tmp/partial.tsv" "$fixture" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a fallback cut off by the root deadline unexpectedly passed"
   [ "$(cat "$log")" = "$(printf 'follow\nfallback')" ] \
@@ -2202,8 +2202,8 @@ SH
   assert_contains "$out" "fallback reason=timeout" \
     "the fallback was not stopped by the root's remaining deadline"$'\n'"$out"
   duration_ms=$(awk -F '\t' '$1 == "end" && $3 ~ /teardown\.sh$/ { print $8 }' "$tmp/partial.roots.tsv")
-  [ "$duration_ms" -lt 7000 ] \
-    || fail "the first attempt and fallback together exceeded the root deadline plus grace: ${duration_ms}ms"
+  [ "$duration_ms" -lt 15000 ] \
+    || fail "the first attempt and fallback together ran as if the fallback had a fresh deadline: ${duration_ms}ms"
 
   # With under a second of the deadline left, no retry starts.
   : > "$log"

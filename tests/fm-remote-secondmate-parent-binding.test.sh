@@ -62,7 +62,9 @@ cleanup() {
     worker_pid=$(cat "$TMP_ROOT/remote-jobs/worker.pid")
     kill "$worker_pid" 2>/dev/null || true
   fi
-  rm -rf -- "$TMP_ROOT"
+  # The remote home keeps read-only strip directories (state/*.git-hooks),
+  # which a plain rm -rf cannot empty; the shared cleanup makes them writable.
+  fm_test_cleanup
 }
 trap cleanup EXIT
 

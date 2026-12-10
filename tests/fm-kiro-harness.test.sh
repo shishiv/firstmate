@@ -1737,7 +1737,7 @@ test_kiro_resumed_primary_retakes_a_dead_lock_and_stop_returns_promptly() {
   # live session holds the lock. With a task in flight, no watcher, and no
   # endpoint, its Stop answers at once with one block reply and forks no arm,
   # because the continuation's own checkpoint starts the watcher.
-  local dir root state log harness dead owner prompt_cmd stop_cmd out elapsed
+  local dir root state log harness dead owner prompt_cmd stop_cmd out elapsed arm_secs
   dir="$TMP_ROOT/resumed-primary"
   root="$dir/firstmate"
   state="$root/state"
@@ -1753,9 +1753,13 @@ printf 'session-open %s\n' "\$*" >> '$log'
 "\$(dirname "\$0")/fm-lock.sh" >/dev/null 2>&1 || printf 'lock refused\n' >> '$log'
 printf 'DIGEST: fake session start\n'
 SH
+  # A Stop that waited on this arm would take at least its full sleep, so the
+  # bound below sits at the sleep rather than at a wall-clock guess a loaded
+  # host can exceed.
+  arm_secs=20
   cat > "$root/bin/fm-watch-arm.sh" <<SH
 #!/usr/bin/env bash
-sleep 4
+sleep $arm_secs
 printf 'arm\n' >> '$log'
 SH
   cat > "$root/bin/fm-wake-drain.sh" <<SH
@@ -1814,7 +1818,7 @@ SH
   [ "$(head -n 1 "$state/.lock")" = "$(cat "$dir/session.pid")" ] \
     || fail "the resumed primary did not retake the dead owner's lock"
   elapsed=$(cat "$dir/stop.seconds")
-  [ "$elapsed" -le 2 ] || fail "the Stop held the turn end for ${elapsed}s"
+  [ "$elapsed" -lt "$arm_secs" ] || fail "the Stop held the turn end for ${elapsed}s"
   [ "$(jq -r '.decision' "$dir/stop.out" 2>/dev/null)" = block ] \
     || fail "the resumed primary's blind Stop did not answer with a block reply: $(cat "$dir/stop.out")"
   sleep 1

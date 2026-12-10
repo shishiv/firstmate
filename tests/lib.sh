@@ -205,12 +205,18 @@ fm_test_launch_unframe() {  # <launch>
 }
 
 # The command a pane runs after the launch's Git configuration prefix and its
-# leading export statements, for suites that split it into arguments.
+# leading export statements and worker BASH_ENV case statement, for suites that
+# split it into arguments.
 fm_test_launch_command() {  # <launch>
   local command=$1 end=' || return 1 2>/dev/null || exit 1; '
   case "$command" in *"$end"*) command=${command#*"$end"} ;; esac
-  while [[ "$command" == export\ *\;* ]]; do
-    command=${command#*; }
+  while :; do
+    # shellcheck disable=SC2016 # Literal launch text, matched, not expanded.
+    case "$command" in
+      export\ *\;*) command=${command#*; } ;;
+      'case "${BASH_ENV-}" in '*' esac; '*) command=${command#*' esac; '} ;;
+      *) break ;;
+    esac
   done
   printf '%s' "$command"
 }

@@ -26,13 +26,6 @@ TMP_ROOT=$(fm_test_tmproot fm-daemon-tests)
 FM_DAEMON_PRIMARY_HARNESS=claude
 export FM_DAEMON_PRIMARY_HARNESS
 
-# Ambient hc (herdr-core) terminal markers are scrubbed for the whole suite:
-# discover_supervisor_target/discover_supervisor_backend read HC_TERMINAL_ID
-# and HC_TERMINAL_SOCKET now, so running these tests inside a real hc
-# terminal would leak an hc resolution into the tmux/herdr/fallback
-# expectations below. Per-case fixtures set their own HC_* claims.
-unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SESSION HC_SOCKET
-unset REX_BLOCK
 
 # What the pinned claude primary received: each typed line, with every
 # record-backed doorbell followed by the envelope its record holds.

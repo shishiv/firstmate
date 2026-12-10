@@ -33,6 +33,7 @@ task_inbox_export() {  # <home> <id>
 # and scout launch while config/worker-pipefail is absent.
 worker_bash_env_export() {
   local q="'$ROOT/bin/fm-worker-bash-env.sh'"
+  # shellcheck disable=SC2016 # Literal launch text; the pane shell expands it.
   printf 'case "${BASH_ENV-}" in %s) ;; *) export FM_PRIOR_BASH_ENV="${BASH_ENV-}" ;; esac; export BASH_ENV=%s; ' "$q" "$q"
 }
 
