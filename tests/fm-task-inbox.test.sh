@@ -1029,7 +1029,7 @@ test_ring_types_doorbell_over_a_stale_kiro_busy_record() {
     || fail "a busy record over Kiro's idle composer did not get the doorbell:"$'\n'"$(cat "$log")"
   grep -q 'state=busy' "$state/t1.busy-state" || fail "the ring must not rewrite the busy record"
   ring_kiro "$job"
-  [ "$rc" = 0 ] && grep -qF 'Firstmate instruction waiting' "$log" \
+  { [ "$rc" = 0 ] && grep -qF 'Firstmate instruction waiting' "$log"; } \
     || fail "a busy record over Kiro's idle composer with a background sub-agent running must ring (0), got $rc:"$'\n'"$(cat "$log")"
   for capture in "$busy" "$tool" "$anchored" "$bare"; do
     ring_kiro "$capture"
