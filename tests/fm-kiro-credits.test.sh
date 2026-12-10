@@ -248,16 +248,16 @@ test_a_reused_id_starts_its_own_record() {
 }
 
 test_close_stamps_a_record_whose_home_is_gone() {
-  local home
-  home=$(new_home close-no-home)
-  credits "$home" record >/dev/null || fail "record failed"
-  rm -rf "$home/state/fx.kiro-home"
-  ( . "$ROOT/bin/fm-kiro-lib.sh" && fm_kiro_retire_task_home "$home/state" fx "$home/data" --close ) \
+  local fmh
+  fmh=$(new_home close-no-home)
+  credits "$fmh" record >/dev/null || fail "record failed"
+  rm -rf "$fmh/state/fx.kiro-home"
+  ( . "$ROOT/bin/fm-kiro-lib.sh" && fm_kiro_retire_task_home "$fmh/state" fx "$fmh/data" --close ) \
     || fail "retiring with --close after the home is gone must succeed"
-  case "$(jq .closed "$home/data/fx/kiro-credits.json")" in null|*[!0-9]*) fail "--close must close a record whose home is already gone" ;; esac
-  ( . "$ROOT/bin/fm-kiro-lib.sh" && fm_kiro_retire_task_home "$home/state" nothing "$home/data" --close ) \
+  case "$(jq .closed "$fmh/data/fx/kiro-credits.json")" in null|*[!0-9]*) fail "--close must close a record whose home is already gone" ;; esac
+  ( . "$ROOT/bin/fm-kiro-lib.sh" && fm_kiro_retire_task_home "$fmh/state" nothing "$fmh/data" --close ) \
     || fail "--close with no home and no record must be a no-op"
-  assert_absent "$home/data/nothing" "--close with nothing to close must write nothing"
+  assert_absent "$fmh/data/nothing" "--close with nothing to close must write nothing"
   pass "teardown's --close ends the run in a record even when the Kiro home is already gone"
 }
 
