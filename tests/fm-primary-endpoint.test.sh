@@ -190,7 +190,7 @@ SH
       [ "$FM_PRIMARY_ENDPOINT_RING_REFUSAL" = send-blocked ] || exit 25
 FAKE_KIRO
 )
-  env -u HC_SESSION -u HC_SOCKET PATH="$dir/hcbin:$FAKEBIN:$PATH" FM_HOME="$dir/home" \
+  env -u HC_SESSION -u HC_SOCKET PATH="$dir/hcbin:$FAKEBIN:$PATH" FM_HC_BIN="$fakehc" FM_HOME="$dir/home" \
     FM_STATE_OVERRIDE="$dir/home/state" FM_ROOT_OVERRIDE="$dir/root" \
     XDG_RUNTIME_DIR="$run" HC_TERMINAL_ID=t1 HC_TERMINAL_SOCKET="$run/herdr-core/fmtest.sock" \
     TMUX_PANE='primary:0' HERDR_ENV=1 HERDR_PANE_ID='w28G:p6E' \
