@@ -379,10 +379,10 @@ The ship acknowledged the steer, and that turn finished the chain with `stopReas
 In the same bundle the chat agent's stop router ends a turn at that limit even when a Stop hook asks to continue, so only a new prompt resumes it.
 The run took 13 minutes and 21.4 credits.
 `tests/fixtures/kiro-3.10.0-turn-limit` holds the records around the stop of an earlier run of this guard that day, at 11:05Z, with each record's content, arguments, and values removed, and `tests/fm-wake-queue.test.sh` replays them.
-The live guard refreshes this record after a kiro-cli upgrade; a `TMPDIR` on disk keeps the engine Kiro unpacks into the lab's `KIRO_HOME` out of a tmpfs `/tmp`:
+The live guard refreshes this record after a kiro-cli upgrade:
 
 ```sh
-TMPDIR=<dir on disk> FM_KIRO_TURN_LIMIT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-turn-limit-live-e2e.test.sh
+FM_KIRO_TURN_LIMIT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-turn-limit-live-e2e.test.sh
 ```
 
 ```text
@@ -409,7 +409,7 @@ Their `displayError` lines show the network errors as `ClientNetworkError` with 
 The live guard refreshes this record after a kiro-cli upgrade:
 
 ```sh
-TMPDIR=<dir on disk> FM_KIRO_NETWORK_ERROR_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-network-error-live-e2e.test.sh
+FM_KIRO_NETWORK_ERROR_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-network-error-live-e2e.test.sh
 ```
 
 ```text
