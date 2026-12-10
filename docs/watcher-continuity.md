@@ -92,6 +92,7 @@ The primary's `SessionStart`, lock-owning `UserPromptSubmit`, and `Stop` hooks r
 It follows the successor-first ordering below with the doorbell ring as its delivery, and it is the only component that types into the primary pane.
 The model never arms a watcher on this path: the `PreToolUse` hook blocks a model-run arm or checkpoint while the owner can run, and the only model-run repair is one `bin/fm-primary-doorbell.sh ensure`.
 The script's header owns the loop, the ring's retry and drop, the failure handling, the exit conditions, and the records.
+The owner also rings the primary back to work after Kiro's turn limit ends a turn mid-work, even when the home needs no supervision; the header's "KIRO TURN LIMIT" section owns that path.
 Without a loadable endpoint no owner can run, and the `Stop` hook falls back to one plain arm that only keeps the durable queue fed ([`turnend-guard.md`](turnend-guard.md#harness-integrations)).
 
 ### Claude Stop hook
