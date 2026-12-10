@@ -33,7 +33,7 @@ case "$KIRO_VERSION" in
 esac
 CLAUDE_VERSION=$(claude --version 2>/dev/null | head -n 1)
 
-LAB=$(fm_test_tmproot fm-kiro-afk-host-live)
+LAB=$(fm_test_disk_tmproot fm-kiro-afk-host-live) || fail "no directory on disk for the lab"
 LAB=$(cd -P "$LAB" && pwd -P)
 PRIMARY="$LAB/firstmate"
 FORGE="$LAB/forge"

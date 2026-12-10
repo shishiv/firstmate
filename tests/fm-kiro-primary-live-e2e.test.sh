@@ -33,7 +33,7 @@ case "$("$KIRO_BIN" --version 2>/dev/null)" in
   *) fail "Kiro primary proof requires the recorded 2.24.1 surface" ;;
 esac
 
-LAB=$(fm_test_tmproot fm-kiro-primary-live)
+LAB=$(fm_test_disk_tmproot fm-kiro-primary-live) || fail "no directory on disk for the lab"
 PRIMARY="$LAB/firstmate"
 mkdir -p "$PRIMARY"
 # Read the current working files, not HEAD, so this guard can verify a branch
