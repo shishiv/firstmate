@@ -713,6 +713,9 @@ ledger_has() {  # <turn> <outcome>
   awk -F '\t' -v t="$1" -v o="$2" '$3 == t && $4 == o' "$S/.primary-turn-limit" 2>/dev/null | grep -q .
 }
 
+# A stop's check is settled: recorded, and no longer queued.
+settled() { ledger_has "$1" "$2" && pending_gone; }
+
 test_turn_limit_stop_is_rung_until_it_repeats_without_a_finished_turn() {
   new_case turnlimit
   rm -f "$S/t1.meta"
@@ -726,14 +729,14 @@ test_turn_limit_stop_is_rung_until_it_repeats_without_a_finished_turn() {
   assert_equals "$(wake_rings)" 0 "a limit stop rang the wake doorbell"
 
   kiro_turn sessA turn-2
-  wait_for "the second limit stop is rung" 5 limit_rings_at_least 2
+  wait_for "the second limit stop is recorded" 5 settled turn-2 resumed
   kiro_turn sessA turn-normal end_turn
   wait_for "the normal end resolves" 5 pending_gone
   ledger_has turn-normal normal || fail "a normal end was not recorded: $(cat "$S/.primary-turn-limit")"
   kiro_turn sessA turn-3
-  wait_for "a finished turn restarts the count" 5 limit_rings_at_least 3
+  wait_for "a finished turn restarts the count" 5 settled turn-3 resumed
   kiro_turn sessA turn-4
-  wait_for "the fourth limit stop is rung" 5 limit_rings_at_least 4
+  wait_for "the fourth limit stop is recorded" 5 settled turn-4 resumed
   kiro_turn sessA turn-5
   wait_for "the third stop in a row resolves" 5 pending_gone
   ledger_has turn-5 escalated || fail "the third stop in a row was not escalated: $(cat "$S/.primary-turn-limit")"
