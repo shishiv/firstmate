@@ -32,12 +32,15 @@ GUARD="$ROOT/bin/fm-remote-herdr-guard.sh"
 
 # A fixture must be able to present a host with NO herdr, so the doctor never
 # sees the runner's own PATH. Only the two required tools are re-exposed, by
-# symlink, alongside the system directories the doctor's own helpers need.
+# symlink, alongside the system directories the doctor's own helpers need,
+# with every tool the doctor resolves hidden from them.
 TOOLS="$TMP_ROOT/tools"
 mkdir -p "$TOOLS"
 ln -sf "$(command -v git)" "$TOOLS/git"
 ln -sf "$(command -v jq)" "$TOOLS/jq"
-BASE_PATH="$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin"
+SYSTEM_DIR=$(fm_test_remote_doctor_system_dir) ||
+  fail "cannot build the system directory without the doctor's tools"
+BASE_PATH="$TOOLS:$SYSTEM_DIR"
 
 # Real socket-owner holders for the Darwin birth check: a non-platform jq
 # blocked on a fifo this test keeps open, with exactly the marker environment
