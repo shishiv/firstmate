@@ -72,22 +72,27 @@ unset FM_TASK_ID
 # Clear the launcher identity, terminal marker, runtime-backend selector, and
 # home/state overrides a suite inherits from the terminal that started it. A
 # session running inside herdr exports HERDR_ENV/HERDR_PANE_ID/HERDR_SOCKET_PATH/...
-# into every child process, an operator or lab shell may export FM_BACKEND (as
-# bin/fm-live-lab.sh's lab environment does), which outranks config/backend and
-# runtime auto-detection, and a supervisor's own shell may export a home or
-# state override. Spawn and backend fixtures then bind to the host's REAL herdr
-# session instead of the isolated one their case creates: on a herdr-hosted
-# machine several spawn/backend suites failed with `herdr launcher pane '...'
-# belongs to the server at ... not session 'default'`, or recorded a real
-# workspace's pane path as a fixture worktree,
-# while the same suites passed in CI. bin/fm-test-run.sh already clears the
-# overrides and FM_BACKEND per worker; this covers a direct run and the herdr
-# identity, so every suite that sources this library starts from the environment
-# CI gives it. A case that deliberately exercises a launcher identity, a backend,
-# or a home/state override exports its own value after this point (or inside its
+# into every child process, an hc (herdr-core) terminal likewise exports
+# HC_TERMINAL_ID/HC_TERMINAL_SOCKET/HC_SESSION/HC_SCOPE, an operator or lab
+# shell may export FM_BACKEND (as bin/fm-live-lab.sh's lab environment does),
+# which outranks config/backend and runtime auto-detection, and a supervisor's
+# own shell may export a home or state override. Spawn and backend fixtures
+# then bind to the host's REAL session instead of the isolated one their case
+# creates: on a herdr-hosted machine several spawn/backend suites failed with
+# `herdr launcher pane '...' belongs to the server at ... not session
+# 'default'`, or recorded a real workspace's pane path as a fixture worktree,
+# and inside an hc terminal bin/fm-backend.sh's detection picked hc ahead of a
+# fixture's fake TMUX, so tests/fm-kiro-harness.test.sh opened real terminals
+# and Treehouse pools in the operator's default hc core, while the same suites
+# passed in CI. bin/fm-test-run.sh already clears the overrides and FM_BACKEND
+# per worker; this covers a direct run and the herdr and hc identities, so
+# every suite that sources this library starts from the environment CI gives
+# it. A case that deliberately exercises a launcher identity, a backend, or a
+# home/state override exports its own value after this point (or inside its
 # own subshell).
 unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_SOCKET_PATH \
   HERDR_SESSION HERDR_BIN_PATH TERM_PROGRAM \
+  HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SESSION HC_SCOPE HC_SOCKET \
   FM_BACKEND FM_HOME FM_ROOT FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
   FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
 
