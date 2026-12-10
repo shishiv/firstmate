@@ -14,6 +14,7 @@
 #   --out (default /tmp/fmvf-evidence.<pid>); the scratch root is removed on
 #   exit unless --keep is given.
 # Touches only: the lab home, a private hc core (own HC_SESSION and XDG dirs),
+# a lab-private Claude config dir (CLAUDE_CONFIG_DIR),
 # a private tmux server (the lab home's TMUX_TMPDIR), the lab workers' own
 # systemd user scopes, and a named Herdr lab session that guards the default
 # session as a tripwire.
@@ -70,7 +71,10 @@ herdr_helper() { host_env "$HERDR_LAB_HELPER" "$@"; }
 unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SOCKET HERDR_ENV
 export HC_SESSION=$HC_SESSION_NAME XDG_STATE_HOME=$R XDG_RUNTIME_DIR=$R
 export XDG_CONFIG_HOME=$R/config XDG_DATA_HOME=$R/data XDG_CACHE_HOME=$R/cache
-mkdir -p "$R/config" "$R/data" "$R/cache" "$R/pool" "$R/agents/claude" "$R/agents2/claude"
+# The stand-in agents are named claude, so every spawn registers Claude
+# workspace trust; keep that write in the lab rather than the operator's store.
+export CLAUDE_CONFIG_DIR=$R/claude
+mkdir -p "$R/config" "$R/data" "$R/cache" "$R/claude" "$R/pool" "$R/agents/claude" "$R/agents2/claude"
 
 step() { printf '\n=== %s\n' "$*"; }
 check() {
