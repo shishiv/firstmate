@@ -29,7 +29,7 @@ case "$("$KIRO_BIN" --version 2>/dev/null)" in
   *) fail "resolved kiro-cli is not the Kiro CLI (got '$("$KIRO_BIN" --version 2>/dev/null)')" ;;
 esac
 
-LAB=$(fm_test_tmproot fm-kiro-live)
+LAB=$(fm_test_disk_tmproot fm-kiro-live) || fail "no directory on disk for the lab"
 SESSION="kiro-live-e2e"
 ID="kiro-live-$$"
 LOGIN_HOME=${FM_KIRO_LIVE_LOGIN_HOME:-$HOME}
