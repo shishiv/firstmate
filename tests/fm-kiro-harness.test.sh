@@ -1852,6 +1852,26 @@ test_kiro_v2_is_only_an_explicit_compatibility_fallback() {
   pass "fm-spawn: V2 remains available only through explicit FM_KIRO_ENGINE=v2"
 }
 
+test_kiro_raw_launch_command_gets_the_default_engine() {
+  local id rec out rc
+  id="kiro-raw-engine-$$"
+  rec=$(make_kiro_spawn_case raw-engine "$id")
+  read_kiro_spawn_record "$rec"
+  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --harness "kiro-cli chat --v3 -a raw"); rc=$?
+  expect_code 0 "$rc" "a raw launch command whose executable is kiro-cli should spawn: $out"
+  assert_grep 'harness=kiro-cli' "$HOME_DIR/state/$id.meta" "the raw launch should be recorded as a kiro-cli task"
+  assert_present "$WT_DIR/.kiro/hooks/fm-firstmate-$id.json" "a raw kiro-cli launch should get the default V3 project hooks"
+  rec=$(make_kiro_spawn_case raw-engine-bad "$id-bad")
+  read_kiro_spawn_record "$rec"
+  out=$(FM_KIRO_ENGINE=v9 run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id-bad" \
+    --harness "kiro-cli chat --v3 -a raw"); rc=$?
+  expect_code 2 "$rc" "a raw kiro-cli launch with an unknown FM_KIRO_ENGINE should refuse"
+  assert_contains "$out" "FM_KIRO_ENGINE must be v3" "the refusal should name the engine variable"
+  assert_absent "$HOME_DIR/state/$id-bad.meta" "a refused spawn must not publish a task record"
+  pass "fm-spawn: a raw kiro-cli launch command resolves the Kiro engine like the verified launch"
+}
+
 test_kiro_v3_project_files_are_regular_copies_and_refuse_different_existing() {
   local ws kh id hook rc clean_ws clean_kh agent
   id="kiro-copy-z14-$$"
@@ -2824,6 +2844,7 @@ test_kiro_resumed_worker_hooks_bind_only_through_the_recorded_session
 test_kiro_resumed_primary_retakes_a_dead_lock_and_stop_returns_promptly
 test_kiro_effort_xhigh_and_max_ride_the_launch
 test_kiro_v2_is_only_an_explicit_compatibility_fallback
+test_kiro_raw_launch_command_gets_the_default_engine
 test_kiro_v3_project_files_are_regular_copies_and_refuse_different_existing
 test_kiro_v3_sessions_get_no_generated_agent_and_check_their_tools
 test_kiro_v3_workers_consult_a_read_only_opus_oracle_and_nobody_else_does

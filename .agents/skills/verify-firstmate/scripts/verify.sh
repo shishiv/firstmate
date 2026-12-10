@@ -14,6 +14,7 @@
 #   --out (default /tmp/fmvf-evidence.<pid>); the scratch root is removed on
 #   exit unless --keep is given.
 # Touches only: the lab home, a private hc core (own HC_SESSION and XDG dirs),
+# a lab-private Claude config dir (CLAUDE_CONFIG_DIR),
 # a private tmux server (the lab home's TMUX_TMPDIR), the lab workers' own
 # systemd user scopes, and a fleet-state tripwire for the default Herdr
 # session (bin/fm-herdr-lab.sh prepare). It starts, stops, and deletes no
@@ -71,7 +72,10 @@ herdr_helper() { host_env "$HERDR_LAB_HELPER" "$@"; }
 unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SOCKET HERDR_ENV
 export HC_SESSION=$HC_SESSION_NAME XDG_STATE_HOME=$R XDG_RUNTIME_DIR=$R
 export XDG_CONFIG_HOME=$R/config XDG_DATA_HOME=$R/data XDG_CACHE_HOME=$R/cache
-mkdir -p "$R/config" "$R/data" "$R/cache" "$R/pool" "$R/agents/claude" "$R/agents2/claude"
+# The stand-in agents are named claude, so every spawn registers Claude
+# workspace trust; keep that write in the lab rather than the operator's store.
+export CLAUDE_CONFIG_DIR=$R/claude
+mkdir -p "$R/config" "$R/data" "$R/cache" "$R/claude" "$R/pool" "$R/agents/claude" "$R/agents2/claude"
 
 step() { printf '\n=== %s\n' "$*"; }
 check() {
@@ -307,6 +311,11 @@ OLD_GEN=$(spawn_gen vf2)
 # stop the stand-in and use the documented path for a stopped task. A stop
 # records what Firstmate reads for the stopped worker in STOPPED_READ.
 pane_cmd() { tmux display-message -p -t "=firstmate:fm-vf2" '#{pane_current_command}' 2>/dev/null; }
+# agent_read: Firstmate's own liveness read of vf2's pane. The scope runs the
+# launch under /bin/sh -c, whose process leads the pane's foreground group, so
+# tmux's raw pane_current_command names sh for a scoped worker and the agent's
+# argv[0] for an uncapped one; the read scans every process in that group.
+agent_read() { bash -c '. "$1/bin/fm-backend.sh" && fm_backend_agent_state tmux "$2"' _ "$WT" "=firstmate:fm-vf2" 2>/dev/null; }
 STOPPED_READ=
 relaunch_vf2() {
   local p crew
@@ -331,6 +340,7 @@ NEW_GEN=$(spawn_gen vf2)
 if [ -n "$NEW_GEN" ] && [ "$NEW_GEN" != "$OLD_GEN" ]; then check ok "relaunch recorded a new spawn_gen ($OLD_GEN -> $NEW_GEN)"; else check bad "relaunch recorded a new spawn_gen ($OLD_GEN -> $NEW_GEN)"; fi
 scope_proof vf2 "$S2" "vf2 relaunch"
 SCOPED_PANE_CMD=$(pane_cmd)
+SCOPED_AGENT_READ=$(agent_read)
 if wait_for 20 unit_gone "$OLD_UNIT"; then check ok "systemd collected the old scope $OLD_UNIT"; else check bad "systemd collected the old scope $OLD_UNIT"; fi
 OLD_PID=$PID
 printf 'off\n' > "$LAB/config/worker-memory-high"
@@ -358,12 +368,14 @@ fi
 # and the stopped readings of the scoped stand-in equal the uncapped one's.
 OFF_CREW=$(FM_CREW_STATE_NO_FORGE=1 fm fm-crew-state.sh vf2 2>&1)
 OFF_PANE_CMD=$(pane_cmd)
+OFF_AGENT_READ=$(agent_read)
 [ -z "$PID" ] || kill "$PID"
 sleep 1
 OFF_STOPPED_READ="$(FM_CREW_STATE_NO_FORGE=1 fm fm-crew-state.sh vf2 2>&1) / $(pane_cmd)"
 {
   echo "[vf2 off] crew-state=$OFF_CREW pane_current_command=$OFF_PANE_CMD"
   echo "[compare] running: scoped pane_current_command=$SCOPED_PANE_CMD, uncapped=$OFF_PANE_CMD"
+  echo "[compare] running: scoped agent state=$SCOPED_AGENT_READ, uncapped=$OFF_AGENT_READ"
   echo "[compare] stopped: scoped=$SCOPED_STOPPED_READ"
   echo "[compare] stopped: uncapped=$OFF_STOPPED_READ"
 } >> "$OUT/scope.txt"
@@ -371,10 +383,10 @@ case "$OFF_CREW" in
   'state: working '*) check ok "with off bin/fm-crew-state.sh reads the uncapped worker as working, as it read the scoped one" ;;
   *) check bad "with off bin/fm-crew-state.sh reads the uncapped worker as working, as it read the scoped one (got $OFF_CREW)" ;;
 esac
-if [ -n "$SCOPED_PANE_CMD" ] && [ "$SCOPED_PANE_CMD" = "$OFF_PANE_CMD" ]; then
-  check ok "tmux names the same foreground command for the scoped and the uncapped worker ($SCOPED_PANE_CMD)"
+if [ "$SCOPED_AGENT_READ" = alive ] && [ "$OFF_AGENT_READ" = alive ]; then
+  check ok "Firstmate reads the scoped and the uncapped worker's pane as a live agent"
 else
-  check bad "tmux names the same foreground command for the scoped and the uncapped worker (scoped $SCOPED_PANE_CMD, uncapped $OFF_PANE_CMD)"
+  check bad "Firstmate reads the scoped and the uncapped worker's pane as a live agent (scoped $SCOPED_AGENT_READ, uncapped $OFF_AGENT_READ)"
 fi
 if [ -n "$SCOPED_STOPPED_READ" ] && [ "$SCOPED_STOPPED_READ" = "$OFF_STOPPED_READ" ]; then
   check ok "Firstmate reads a stopped scoped worker exactly as a stopped uncapped one ($OFF_STOPPED_READ)"

@@ -18,7 +18,8 @@ Nothing to do: every spawn and relaunch is capped. The captain writes `off` or a
 Observable end state, in `scope.txt`: `MemoryMax=2147483648` for each scope, the stand-in's `/proc/<pid>/cgroup` ending in `/firstmate.slice/<unit>`, `ancestry=comm claude`, and `crew-state=state: working`.
 After teardown or relaunch, `systemctl --user show <old unit> -p LoadState` reads `not-found`.
 With `off`, the relaunched stand-in's cgroup names no `fm-worker-` scope and the launch file carries no wrapper.
-The `[compare]` lines show that `bin/fm-crew-state.sh` and tmux's `pane_current_command` read the scoped worker exactly as the uncapped one, both while it runs and after it stops.
+The `[compare]` lines show that `bin/fm-crew-state.sh` reads the scoped worker exactly as the uncapped one, both while it runs and after it stops, and that Firstmate's tmux liveness read (`fm_backend_agent_state`) finds a live agent in both panes.
+tmux's raw `pane_current_command` differs while they run (`sh` scoped, the agent's argv[0] uncapped), because the scope's `/bin/sh -c` leads the pane's foreground process group; the liveness read scans every process in that group, so it does not depend on that field.
 `relaunch.txt` records which relaunch path ran.
 `scripts/kill-order.sh` fills a 200M worker-named scope twice, and `kill-order.txt` reads `agent_adj=500`, `command_adj=500`, `agent_rc=137` for the launch before the kill order, then `agent_adj=400`, `command_adj=1000`, `command_rc=137`, `agent_survived=yes`, `agent_rc=0` for the launch now.
 

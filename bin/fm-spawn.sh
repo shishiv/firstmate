@@ -4366,6 +4366,19 @@ esac
 # still stops on `fs_write`'s Replace in File with a human approval prompt -
 # so `-a`/`--trust-all-tools` is part of the correct launch (`kiro-cli chat -a
 # --v3`), exactly as the V2 fallback already carries it.
+# The engine is resolved for every kiro-cli spawn, including a raw launch
+# command whose executable is kiro-cli, because the per-task home and project
+# hooks built further down depend on it.
+if [ "$HARNESS" = kiro-cli ]; then
+  KIRO_ENGINE=${FM_KIRO_ENGINE:-v3}
+  case "$KIRO_ENGINE" in
+    v3 | v2) ;;
+    *)
+      echo "error: FM_KIRO_ENGINE must be v3 (default) or the explicit v2 compatibility fallback; got '$KIRO_ENGINE'" >&2
+      exit 2
+      ;;
+  esac
+fi
 case "$LAUNCH" in
 *__KIROBIN__*)
   KIRO_BIN=$(resolve_kiro_binary) || exit 1
@@ -4374,7 +4387,6 @@ case "$LAUNCH" in
     echo "error: refusing kiro-cli spawn because backend '$BACKEND' has no verified viewport-bounded capture; Kiro startup and trust state cannot be ruled out from a scrollback-free read of the live pane" >&2
     exit 1
   }
-  KIRO_ENGINE=${FM_KIRO_ENGINE:-v3}
   KIRO_AGENT_NAME=
   case "$KIRO_ENGINE" in
     v3)
@@ -4385,10 +4397,6 @@ case "$LAUNCH" in
       KIRO_AGENT_NAME=$(fm_kiro_v2_agent_name "$ID") || exit 1
       KIRO_ENGINE_FLAG='--v2 '
       KIRO_TRUST_FLAG='--trust-all-tools '
-      ;;
-    *)
-      echo "error: FM_KIRO_ENGINE must be v3 (default) or the explicit v2 compatibility fallback; got '$KIRO_ENGINE'" >&2
-      exit 2
       ;;
   esac
   LAUNCH=${LAUNCH//__KIROENGINEFLAG__/$KIRO_ENGINE_FLAG}
@@ -4820,7 +4828,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
-      if [ "$HARNESS" = kiro-cli ] && [ "${FM_KIRO_ENGINE:-v3}" = v3 ]; then
+      if [ "$HARNESS" = kiro-cli ] && [ "$KIRO_ENGINE" = v3 ]; then
         fm_kiro_worker_brief_section "$ID" "$KIND" "$CONFIG"
       fi &&
       printf '\n' &&
