@@ -275,7 +275,7 @@ The scan is limited to the current home's records and is a report, not a general
 The shared report implementation is [`fm-record-hygiene-lib.sh`](../bin/fm-record-hygiene-lib.sh).
 Forced secondmate retirement stores descendant logs under the surviving parent's `data/<secondmate>/children/<child>/` tree.
 These archives are cold evidence: presentation, wake classification, and fleet snapshots consume live `state/` records and never read archived logs.
-Ordinary child teardown uses its own home's configuration; retiring a whole home still removes older archives stored inside that home.
+Ordinary child teardown uses its own home's configuration; retiring a secondmate, forced or not, keeps the archives its home already holds under the same `data/<secondmate>/children/` tree before the home is removed.
 [`bin/fm-teardown.sh`](../bin/fm-teardown.sh) owns publication, retirement, path safety, and retention mechanics.
 [`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and [`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`](../tests/fm-remote-secondmate-lifecycle-e2e.test.sh) cover archival and isolation across local, nested, and remote retirement.
 
@@ -287,7 +287,7 @@ A relaunch onto another account therefore keeps the earlier incarnation's sessio
 `fm_kiro_build_task_home` refuses a home that still holds sessions, so no new caller can rebuild one without retiring it first.
 Teardown closes the task's run in its record, so a reused task id starts a record of its own and the earlier run's moves to a numbered file.
 Retiring a secondmate, forced or not, keeps every record its home holds, its workers' and its live children's included, under the surviving parent's `data/<secondmate>/children/<child>/`, beside any status archive.
-A remote secondmate's records are copied to the parent before its remote home is retired, so only what the mate spends after that copy is lost.
+A remote secondmate's records, those in the homes of its live nested secondmates on that host included, are copied to the parent before its remote home is retired, so only what the mate spends after that copy is lost.
 The record keeps each session's running totals and the task's stamped status lines, so `bin/fm-kiro-credits.sh show <task>` splits the credits by stage when it prints, one stage per status line.
 [`tests/fm-kiro-credits.test.sh`](../tests/fm-kiro-credits.test.sh) replays a recorded kiro-cli 3.10.0 task, and the opt-in [`tests/fm-kiro-credits-live-e2e.test.sh`](../tests/fm-kiro-credits-live-e2e.test.sh) proves the record against the installed kiro-cli.
 
