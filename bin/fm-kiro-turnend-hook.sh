@@ -224,7 +224,7 @@ KIRO_DOORBELL_PUBLISHED='KIRO_PRIMARY_ENDPOINT: structural wake doorbell publish
 # fallback from the exit status (bin/fm-primary-doorbell.sh header).
 # [--turn start|end] reports main's turn boundary, which the owner's
 # ring-refusal clock uses to ignore refusals while main is mid-turn.
-kiro_primary_doorbell_owner_ensure() {  # [--turn start|end]
+kiro_primary_doorbell_owner_ensure() {  # [--turn start|end [--session <id>]]
   "$SCRIPT_DIR/fm-primary-doorbell.sh" ensure "$@" </dev/null >/dev/null 2>&1
 }
 
@@ -329,7 +329,7 @@ if [ "${FM_KIRO_PRIMARY_HOOK:-0}" = 1 ]; then
       fi
       kiro_primary_endpoint_ensure 1
       kiro_primary_mirror
-      kiro_primary_doorbell_owner_ensure --turn start || true
+      kiro_primary_doorbell_owner_ensure --turn start --session "$(payload_field session_id)" || true
       kiro_primary_doorbell_note
       # The queue remains durable until the model runs the exact
       # WAKE_ACK_REQUIRED command this drain prints after handling its context.
