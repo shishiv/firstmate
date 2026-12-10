@@ -431,8 +431,12 @@ FM_DOD_REFRESH_REMOTES=1
 # The forge-read head is already the named head in no-mistakes mode
 # (fm_dod_forge_head_is_named_head) and for an adopted PR (--adopt-external
 # above); every other case asks the gate about the worker copy's HEAD.
+# A merge-time re-record runs under the control lock bin/fm-pr-merge.sh already
+# holds (it exports FM_MERGE_HOLDS_CONTROL_LOCK), so the gate is told to skip
+# that lock while still taking the live metadata lock.
 if { [ -z "$PR_HEAD" ] || { ! fm_dod_forge_head_is_named_head "$MODE" && [ "$ADOPT_EXTERNAL" != 1 ]; }; } \
-  && ! GATE_REASON=$(fm_dod_accept_ship_done "${KIND:-ship}" "$MODE" "$WT" "$PROJECT" "$DONE_LINE" "$STATE" "$ID" "$META"); then
+  && ! GATE_REASON=$(fm_dod_accept_ship_done "${KIND:-ship}" "$MODE" "$WT" "$PROJECT" "$DONE_LINE" "$STATE" "$ID" "$META" \
+    "${FM_MERGE_HOLDS_CONTROL_LOCK:+control-locked}"); then
   echo "error: $GATE_REASON" >&2
   exit 1
 fi

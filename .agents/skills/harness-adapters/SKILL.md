@@ -33,7 +33,7 @@ For recovery and control, use the exact `harness=` in `state/<id>.meta`; never i
 Deliver lifecycle actions only through `../../../bin/fm-control.sh <task-id> interrupt|exit|relaunch`.
 Never type an interrupt key or exit command through `fm-send`, where routing-marked lifecycle text becomes chat.
 Trust handling is complete only when inspection proves the target started processing its instructions; delivery success alone is not proof.
-Muse, Gemini, Devin, Command Code, Polytoken, Cortex, Kiro Crew, and Hermes are verified only for crewmate and scout work, never a secondmate or primary.
+Muse, Gemini, Devin, Command Code, Polytoken, Cortex, Kiro Crew, Hermes, and the Abacus AI CLI are verified only for crewmate and scout work, never a secondmate or primary.
 kiro-cli is verified for all four kinds, following the primary wake protocol in `../../../docs/supervision-protocols/kiro-cli.md`, a doorbell owner with a foreground checkpoint fallback, because kiro-cli's `stop` hook cannot keep a session supervised across turns: its one honored continuation, a `{"decision":"block"}` reply, fires no further `stop`.
 
 ## Detection
@@ -99,6 +99,7 @@ A new tool remains undispatchable until the `verify` plan, its harness entry, ev
     "commandcode": "references/harness/commandcode.md",
     "polytoken": "references/harness/polytoken.md",
     "cortex": "references/harness/cortex.md",
+    "abacusai": "references/harness/abacusai.md",
     "kiro-cli": "references/harness/kiro.md",
     "kirocrew": "references/harness/kirocrew.md",
     "hermes": "references/harness/hermes.md"

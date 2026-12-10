@@ -53,6 +53,14 @@
 #   cortex-hook      Cortex Code per-task plugin hooks (UserPromptSubmit opens;
 #                    Stop, which also fires on an Escape interrupt, and
 #                    SessionEnd close)
+#   abacusai-hook    Abacus AI CLI per-task --settings hooks (UserPromptSubmit
+#                    and PostToolUse open; Stop, StopFailure, and SessionEnd
+#                    close). An
+#                    interrupt fires no hook, so after its own interrupt
+#                    fm-control writes:
+#   abacusai-screen  the idle close read from the version-pinned interrupt
+#                    screen check in bin/fm-abacusai-lib.sh, or unknown when
+#                    that check cannot prove the turn ended
 #   codex-hook, codex-appserver  reserved: Codex, gated by
 #                    fm_busy_codex_semantic_source
 #   kimi-wire, kimi-hook  reserved: standalone Kimi, gated by fm_busy_kimi_verified
@@ -342,6 +350,7 @@ fm_busy_sources_for_harness() {  # <harness>
     devin) adapter=devin-hook ;;
     kiro-cli) adapter=kiro-hook ;;
     cortex) adapter=cortex-hook ;;
+    abacusai) adapter='abacusai-hook abacusai-screen' ;;
     hermes) adapter=hermes-hook ;;
     commandcode) adapter=commandcode-mod ;;
     kirocrew) adapter=kirocrew-client ;;
@@ -1174,12 +1183,13 @@ fm_busy_kiro_agent_exited() {
 # kiro-cli task whose agent exited. Never probes process state. <tail40> is
 # optional pre-captured plain output: the grok, rovo, agy, and kiro-cli arms
 # capture it themselves through fm_backend_capture when it is absent (grok,
-# rovo, and agy report unknown capture-failed if that is unavailable too),
-# while the launch-prompt backstop below has no capture fallback of its own -
+# rovo, and agy report unknown capture-failed if that is unavailable too). On
+# Orca, agy reads the screen even if a tail is supplied, unless the caller marks
+# it as rendered. The launch-prompt backstop below has no capture fallback of its own -
 # without a supplied tail40 it is skipped entirely and a record still pinned
 # at the fm-spawn seed keeps reading busy fm-spawn, unchanged.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
-  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [rendered]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} tail_source=${7-}
   local out rc r_state r_source native log
   # t3code first: the T3 server reports the session status for claude and
   # codex alike. Native uncertainty must not fall through to a stale idle
@@ -1338,9 +1348,9 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       return 0
       ;;
     agy)
-      if [ -z "$tail40" ]; then
-        if command -v fm_backend_capture >/dev/null 2>&1; then
-          tail40=$(fm_backend_capture "$backend" "$target" 40 2>/dev/null) || {
+      if [ -z "$tail40" ] || { [ "$backend" = orca ] && [ "$tail_source" != rendered ]; }; then
+        if command -v fm_backend_rendered_capture >/dev/null 2>&1; then
+          tail40=$(fm_backend_rendered_capture "$backend" "$target" 40 2>/dev/null) || {
             printf 'unknown capture-failed'
             return 0
           }

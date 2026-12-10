@@ -67,8 +67,8 @@
 #            registered until its owner concludes it with `handled`.
 # reconcile  Idempotent liveness entry the watcher calls on its ordinary cycle:
 #            republish every durably captured result with no handled
-#            acknowledgement yet and no row for it still queued - regardless of
-#            any earlier, already-consumed publication - and
+#            acknowledgement yet and no identical row for it still queued -
+#            regardless of any earlier, already-consumed publication - and
 #            start a runner for any registered source that has no live owner and
 #            no open task-owned round. A task-owned source whose task this home
 #            holds no record of (state/<id>.meta is gone: the task was cleaned
@@ -110,10 +110,12 @@
 #            "already-handled: id seq" on every repeat call, atomically
 #            deduplicated so a paired external effect is never authorized
 #            twice. Until this is called, the result stays eligible for
-#            bounded re-announcement on every reconcile. Marking a result
-#            handled does not retire its source registration or claim, with one
-#            exception: acknowledging the terminal round of a task-owned source
-#            is that board's conclude step, so it also drops the registration
+#            bounded re-announcement on every reconcile (with
+#            config/procevent-publish-once, whenever its wake is no longer
+#            queued). Marking a result handled does not retire its
+#            source registration or claim, with one exception: acknowledging
+#            the terminal round of a task-owned source is that board's
+#            conclude step, so it also drops the registration
 #            that kept the board with its owner, and reports `retired:` too.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
@@ -830,7 +832,8 @@ cmd_register_extension() {
   printf 'retire: bin/fm-procevent.sh retire %s --if-owner %s\n' "$id" "$registration_token"
 }
 
-# Append a result's check wake unless a row for its key is still queued. A
+# Append a result's check wake unless an identical row (same key and payload)
+# is still queued. A
 # queued row is already the announcement: appending again would only duplicate
 # it, and every append reopens an announced downtime episode, so each watcher
 # cycle's reconcile would wake the next handling successor with
@@ -839,15 +842,14 @@ cmd_register_extension() {
 # also takes, and the already-queued case returns 0 because the result is
 # announced.
 publish_result_wake() {  # <queue-key> <payload>
-  local queued status=0
+  local status=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
-  while IFS= read -r queued; do
-    if [ "$queued" = "$1" ]; then
-      fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-      return 0
-    fi
-  done < <(fm_wake_queued_keys_locked check)
-  fm_wake_append_locked check "$1" "$2" || status=$?
+  if ! awk -F '\t' -v key="$1" -v payload="$2" '
+      $3 == "check" && $4 == key && $5 == payload { found=1 }
+      END { exit !found }
+    ' "$FM_WAKE_QUEUE" 2>/dev/null; then
+    fm_wake_append_locked check "$1" "$2" || status=$?
+  fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
 }
@@ -857,10 +859,10 @@ publish_result_wake() {  # <queue-key> <payload>
 # events - and on every call it republishes a result whose row the drain has
 # already consumed, regardless of any earlier publication, so a result stays
 # eligible for re-announcement across restarts and drains until
-# `fm_procevent_mark_handled` records it. A result whose row is still queued
-# counts as published without a second row.
+# `fm_procevent_mark_handled` records it. A result whose identical row (same
+# key and payload) is still queued counts as published without a second row.
 publish_result() {  # <result-file>
-  local result=$1 id seq adapter line status=1 owner_task='' message='' record=''
+  local result=$1 id seq adapter line status=1 owner_task='' message='' record='' key payload
   local ring_backend ring_target ring_meta inbox_dir handled_dir pre_existing existing new_record
   id=$(fm_procevent_result_source_id "$result")
   seq=$(fm_procevent_result_sequence "$result")

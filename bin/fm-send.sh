@@ -489,6 +489,10 @@ fm_send_resolve_target() { # <raw-target>
 RAW_TARGET=$1
 fm_send_resolve_target "$RAW_TARGET" || exit 1
 T=$RESOLVED_TARGET
+# The recorded harness scopes the harness-only composer rules (abacusai's, see
+# bin/fm-composer-lib.sh) for every composer read this send makes.
+# shellcheck disable=SC2034
+FM_COMPOSER_HARNESS=$TARGET_HARNESS
 shift
 
 # Identity guard for the planes that type into the terminal itself (--key and
