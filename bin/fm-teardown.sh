@@ -4257,7 +4257,7 @@ fi
 # See tests/fm-teardown-endpoint-safety.test.sh for the mismatched-label case.
 HC_KEEP_CLOSED=0
 if [ "$BACKEND" = hc ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] &&
-   [ "$(meta_value "$META" hc_keep)" = 1 ]; then
+   [ "$(fm_meta_get "$META" hc_keep)" = 1 ]; then
   fm_backend_kill hc "$T" "" "fm-$ID" \
     || { endpoint_close_refusal "$ID" hc "$T" 0; exit 1; }
   HC_KEEP_CLOSED=1
