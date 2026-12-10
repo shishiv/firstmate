@@ -736,3 +736,17 @@ fm_kiro_turn_network_error() {  # <messages.jsonl> <turn id>
     | select(.retryErrorType == "TRANSIENT" or .errorType == "ClientNetworkError" or .errorType == "ConnectionResetError")
     | "network"' >/dev/null 2>&1
 }
+
+# The error a Kiro turn ended on, as one line `<errorType>: <message>` cut to
+# 200 characters, from the newest displayError the session record holds for
+# that turn in its newest 256 KiB, or `no error detail recorded`. Needs jq.
+fm_kiro_turn_error_summary() {  # <messages.jsonl> <turn id>
+  local line
+  line=$(tail -c 262144 "$1" 2>/dev/null | jq -Rr --arg t "$2" '
+    fromjson? | objects | (.payload // {} | objects)
+    | select(.type == "session_metadata" and .key == "displayError" and .executionId == $t)
+    | (.value // {} | objects)
+    | "\(.errorType // "unknown error" | tostring): \(.message // "" | tostring)"
+    | gsub("[\\s\\p{Cc}]+"; " ")' 2>/dev/null | tail -n 1) || line=
+  printf '%s' "${line:-no error detail recorded}" | cut -c 1-200
+}

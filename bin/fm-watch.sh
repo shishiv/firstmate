@@ -256,6 +256,7 @@
 #   check: worker|secondmate <id> stopped at Kiro's turn limit, but its automatic resume failed ...
 #   check: worker|secondmate <id> stopped on a Kiro network error <n> times in a row ...
 #   check: worker|secondmate <id> stopped on a Kiro network error, but its automatic resume failed ...
+#   check: worker|secondmate <id> stopped on a Kiro error that supervision does not resume (<errorType>: <message>) ...
 #                          a local kiro-cli ship, scout, or secondmate's own session record
 #                          ended its last turn with stopReason max_turn_requests
 #                          (Kiro's turn limit), or with stopReason error and a
@@ -268,8 +269,13 @@
 #                          a stop gets one fm-send steer to continue and wakes
 #                          nobody in either posture: the signal scan drops each
 #                          turn end the tick handled, and an error turn leaves
-#                          no turn end to scan. Any other error stop is left to
-#                          supervision as before. When
+#                          no turn end to scan. Any other error stop, such as
+#                          a spent usage limit, throttling, or an expired
+#                          login, is not resumed: it wakes firstmate once with
+#                          the line naming Kiro's displayError, except a
+#                          UsageLimitReachedError in a home with
+#                          config/kiro-account-pool, which
+#                          bin/fm-kiro-account-pool.sh relaunches. When
 #                          FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) stops in a
 #                          row of either kind share one commit and last status
 #                          line, that stop is not resumed and wakes firstmate to
@@ -281,9 +287,9 @@
 #                          home rarely commits.
 #                          state/.kiro-turn-limit-<id> records every such stop
 #                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>\t<turn-end marker signature>`
-#                          with outcome resumed, escalated, failed, or normal
-#                          (fields 5 and 6 then `-`; field 6 is also `-` for an
-#                          error stop), and its mtime marks the last turn end
+#                          with outcome resumed, escalated, failed, reported,
+#                          or normal (fields 5 and 6 `-` for normal and
+#                          reported; field 6 is also `-` for an error stop), and its mtime marks the last turn end
 #                          read. Remote records
 #                          are never touched here; the primary's own stops
 #                          belong to bin/fm-primary-doorbell.sh
@@ -1522,14 +1528,14 @@ kiro_stopped_session_tick() {
 # no stop reason, so the end is read from the worker's own session record. A
 # turn that ends on an error runs no Stop hook, so its end is read once the
 # record has gone quiet. The header's `check: worker|secondmate <id> stopped at
-# Kiro's turn limit ...` and `... on a Kiro network error ...` entries own the
-# outcomes.
+# Kiro's turn limit ...`, `... on a Kiro network error ...`, and `... on a Kiro
+# error ...` entries own the outcomes.
 KIRO_TURN_LIMIT_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so Firstmate supervision resumed you. Check git status and git log against your task and continue from where you stopped."
 KIRO_TURN_LIMIT_SECONDMATE_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so your parent firstmate resumed you. Reconcile the work under way in your home and continue from where you stopped; this needs no reply."
 KIRO_NETWORK_ERROR_NOTE="Your last turn stopped on a network error between Kiro and its model service, so Firstmate supervision resumed you. Check git status and git log against your task and continue from where you stopped."
 KIRO_NETWORK_ERROR_SECONDMATE_NOTE="Your last turn stopped on a network error between Kiro and its model service, so your parent firstmate resumed you. Reconcile the work under way in your home and continue from where you stopped; this needs no reply."
 kiro_turn_limit_tick() {
-  local meta id kind who what note marker stop_at marker_sig ledger session record f btype turn_id stop at worktree head
+  local meta id kind who what failure note marker stop_at marker_sig ledger session record f btype turn_id stop at worktree head
   local fingerprint streak outcome reason key verb out rc now did first_reason='' failed=0
   local -a keep
   command -v jq >/dev/null 2>&1 || return 0
@@ -1579,12 +1585,23 @@ EOF
     # A handled stop is marked by its ledger row, written after the steer: a
     # crash in between repeats the steer instead of losing it.
     case "$turn_id" in -|*[!A-Za-z0-9._-]*) turn_id= ;; esac
-    what=
+    what='' failure=''
     if [ "$btype" = turn_end ] && [ "${at:-0}" -ge "$stop_at" ] && [ -n "$turn_id" ] \
       && ! awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
       case "$stop" in
         max_turn_requests) what="at Kiro's turn limit" ;;
-        error) ! fm_kiro_turn_network_error "$record" "$turn_id" || what="on a Kiro network error" ;;
+        error)
+          if fm_kiro_turn_network_error "$record" "$turn_id"; then
+            what="on a Kiro network error"
+          else
+            failure=$(fm_kiro_turn_error_summary "$record" "$turn_id")
+            # A configured account pool relaunches a usage-limit stop itself.
+            case "$failure" in
+              UsageLimitReachedError:*) [ ! -f "$CONFIG/kiro-account-pool" ] || failure='' ;;
+            esac
+            [ -z "$failure" ] || what="on a Kiro error"
+          fi
+          ;;
       esac
     fi
     if [ -z "$what" ]; then
@@ -1607,7 +1624,11 @@ EOF
     fingerprint="$head:$(tail -n 1 "$STATE/$id.status" 2>/dev/null | cksum | cut -d' ' -f1)"
     streak=$(awk -F '\t' -v fp="$fingerprint" '{ n = ($5 == fp) ? n + 1 : 0 } END { print n + 1 }' "$ledger" 2>/dev/null) || streak=1
     reason=''
-    if [ "$streak" -ge "$KIRO_TURN_LIMIT_MAX_STOPS" ]; then
+    if [ -n "$failure" ]; then
+      # Only a network error is resumed; the `-` fingerprint ends the streak.
+      outcome=reported fingerprint=-
+      reason="check: $who $id stopped on a Kiro error that supervision does not resume ($failure); it waits until firstmate clears the cause and steers or relaunches it"
+    elif [ "$streak" -ge "$KIRO_TURN_LIMIT_MAX_STOPS" ]; then
       outcome=escalated
       if [ "$who" = secondmate ]; then
         reason="check: secondmate $id stopped $what $streak times in a row with no finished turn, new commit, or status line; not resumed again - recover it as a stuck secondmate"

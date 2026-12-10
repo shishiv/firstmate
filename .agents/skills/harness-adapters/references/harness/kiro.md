@@ -103,7 +103,7 @@ The `Stop` hook fires first and its payload names no stop reason; Kiro then writ
 `kiro_turn_limit_tick` in `../../../../../bin/fm-watch.sh` reads that record after each local ship, scout, or secondmate turn end, steers it to continue, and escalates a repeat with no new commit or status line as stuck; its header's `check: worker|secondmate <id> stopped at Kiro's turn limit ...` entries own the outcomes.
 The primary's own limit stops belong to the doorbell owner, `../../../../../bin/fm-primary-doorbell.sh`, which rings a constant turn-limit line into the primary pane; its header's "KIRO TURN LIMIT" section owns that path, and a remote secondmate's stops are not resumed.
 A turn that ends on a network error records `turn_end` with `stopReason` `error` beside a `displayError` naming the error, and kiro-cli 3.10.0 runs no `Stop` hook for it, so nothing touches the turn-end marker ([verification](../../../../../docs/verification/runtime-backends.md#kiro-network-error-2026-12-10)).
-The same tick reads that record once it has been quiet, resumes a network error the same way under the same repeat bound, and leaves any other error stop, such as a spent usage limit, to supervision; the header's `... on a Kiro network error ...` entries own those outcomes.
+The same tick reads that record once it has been quiet, resumes a network error the same way under the same repeat bound, and wakes firstmate once for any other error stop, such as a spent usage limit or an expired login, naming the error; the header's `... on a Kiro network error ...` and `... on a Kiro error ...` entries own those outcomes.
 The `# Kiro turn limit` section of the worker's launch brief tells the worker the limit exists and to keep its work resumable.
 
 ## Primary integration
