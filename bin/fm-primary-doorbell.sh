@@ -103,7 +103,8 @@
 # When FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) limit stops come in a row with
 # no other turn end between them, that stop is not rung: the owner raises one
 # desktop notification instead. state/.primary-turn-limit records each handled
-# end as `<epoch>\t<session>\t<turn>\t<resumed|escalated|normal>`. In away
+# limit stop as `<epoch>\t<session>\t<turn>\t<resumed|escalated>`, and the
+# first normal end after one as `normal`. In away
 # mode the owner is gone, so a limit stop waits for the next injected prompt,
 # which supersedes the check.
 #
@@ -117,7 +118,9 @@
 # owner pid and identity, then the pane's last 8 rows as the owner read them),
 # .primary-turn (main's last turn boundary from `ensure --turn`),
 # .primary-doorbell-note (supervision-host lines for the next doorbell turn;
-# the hook that attaches it prints only its newest 8 KB).
+# the hook that attaches it prints only its newest 8 KB),
+# .primary-turn-limit-pending (the queued turn-limit check: epoch, session) and
+# .primary-turn-limit (its ledger; KIRO TURN LIMIT above).
 #
 # Tunables: FM_PRIMARY_DOORBELL_POLL (seconds between polls, default 1; a
 # fraction such as 0.2 is accepted),
@@ -298,8 +301,14 @@ EOF
     turn_limit_settle "$session" -
     return 0
   fi
+  # A normal end is recorded only after a limit stop, which keeps the ledger
+  # one row per limit stop plus one per streak it breaks.
   if [ "$stop" != max_turn_requests ]; then
-    turn_limit_settle "$session" "$turn_id" normal
+    if [ "$(tail -n 1 "$TURN_LIMIT_LEDGER" 2>/dev/null | cut -f4)" = normal ] || [ ! -s "$TURN_LIMIT_LEDGER" ]; then
+      turn_limit_settle "$session" -
+    else
+      turn_limit_settle "$session" "$turn_id" normal
+    fi
     return 0
   fi
   streak=$(awk -F '\t' '{ n = ($4 == "resumed") ? n + 1 : 0 } END { print n + 1 }' "$TURN_LIMIT_LEDGER" 2>/dev/null) || streak=1

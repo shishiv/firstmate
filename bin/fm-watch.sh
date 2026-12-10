@@ -267,8 +267,9 @@
 #                          is not resumed and wakes firstmate to recover a stuck
 #                          worker, as does a steer that failed or ran past 60s.
 #                          A secondmate's steer is fire-and-forget, and its
-#                          normal turn end is a `normal` row that breaks the
-#                          streak, because its home rarely commits.
+#                          first normal turn end after a limit stop is a
+#                          `normal` row that breaks the streak, because its
+#                          home rarely commits.
 #                          state/.kiro-turn-limit-<id> records every limit stop
 #                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>\t<turn-end marker signature>`
 #                          with outcome resumed, escalated, failed, or normal
@@ -1559,10 +1560,11 @@ EOF
     case "$turn_id" in -|*[!A-Za-z0-9._-]*) turn_id= ;; esac
     if [ "$btype" != turn_end ] || [ "$stop" != max_turn_requests ] || [ "${at:-0}" -lt "$stop_at" ] \
       || [ -z "$turn_id" ] || awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
-      # A secondmate's home rarely commits, so its normal turn end is a ledger
-      # row that breaks the streak; the row carries no marker signature, so
-      # the signal scan still classifies that turn end.
+      # A secondmate's home rarely commits, so its first normal turn end after
+      # a limit stop is a ledger row that breaks the streak; the row carries no
+      # marker signature, so the signal scan still classifies that turn end.
       if [ "$who" = secondmate ] && [ "$btype" = turn_end ] && [ "${at:-0}" -ge "$stop_at" ] && [ -n "$turn_id" ] \
+        && [ -s "$ledger" ] && [ "$(tail -n 1 "$ledger" 2>/dev/null | cut -f4)" != normal ] \
         && ! awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
         printf '%s\t%s\t%s\tnormal\t-\t-\n' "$(date +%s)" "$session" "$turn_id" >> "$ledger" 2>/dev/null \
           || { echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2; failed=1; }
