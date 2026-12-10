@@ -269,8 +269,8 @@ def merge_session($a; $b):
         .[$s.session] = (if .[$s.session] then merge_session(.[$s.session]; $s) else $s end))
       | [.[]] | sort_by([(.started // "~"), .session]))
   }
-| if $close != "" then .closed = ($close | tonumber)
-  elif ($closed | length) > 0 then .closed = ($closed | max)
+| if ($closed | length) > 0 then .closed = ($closed | max)
+  elif $close != "" then .closed = ($close | tonumber)
   else . end
 '
 
@@ -429,13 +429,17 @@ copy_new() {  # <file> <path that does not exist yet>
 
 keep_file() {  # <kind> <file> <archive-subdir>
   local kind=$1 file=$2 dir=$3 dest n
+  already_kept "$file" "$dir" && return 0
   if [ "$kind" = current ] && jq -e 'type == "object"' "$file" >/dev/null 2>&1; then
     RECORD="$dir/kiro-credits.json"
     load_old move-aside "$WORK/old.json"
-    add_run "$WORK/old.json" "$file" ""
+    if [ "$(cat "$WORK/old.json")" = null ]; then
+      copy_new "$file" "$RECORD"
+    else
+      add_run "$WORK/old.json" "$file" ""
+    fi
     return 0
   fi
-  already_kept "$file" "$dir" && return 0
   if [ "$kind" = run ]; then
     dest=$(first_free_run "$dir")
   else
