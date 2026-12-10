@@ -1781,8 +1781,10 @@ test_reassigned_slot_needs_merge_proof() {
       add_gh_pr_state "$case_dir" MERGED
     fi
 
+    # The case is the home: a Treehouse slot takes the shared project lock
+    # under the root home's state/, which a code checkout need not have.
     set +e
-    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
     rc=$?
     set -e
 
