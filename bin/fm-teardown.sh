@@ -392,9 +392,12 @@
 # bin/fm-record-export.sh immediately before status, metadata, or inbox records
 # for the retiring task are removed. A failed commit retains those sources.
 # A kiro-cli task's Kiro home is removed only through bin/fm-kiro-lib.sh's
-# fm_kiro_retire_task_home. A forced secondmate's child keeps its credit record
-# in its archive directory above. When retiring fails, teardown refuses with the
-# home and the task's records in place.
+# fm_kiro_retire_task_home, which closes the task's run in its credit record. A
+# retiring secondmate home's credit records, its live children's included, are
+# kept in the archive directory above (data/<id>/children/<child-id>/,
+# recursively); a remote secondmate's are copied here before its remote home is
+# retired, so what it spends after that copy is not kept. When retiring or
+# keeping fails, teardown refuses with the home and the task's records in place.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -536,6 +539,21 @@ teardown_ensure_archive_dir() {  # <relative> -> its physical directory
     case "$relative" in */*) relative=${relative#*/} ;; *) relative= ;; esac
   done
   printf '%s\n' "$dir"
+}
+
+# A firstmate home about to be removed hands every Kiro credit record under its
+# data/ to data/<archive-relative>/children/ (bin/fm-kiro-credits.sh keep owns
+# the placement). A home with no record creates nothing.
+teardown_keep_kiro_credits() {  # <home> <archive-relative-directory>
+  local home=$1 relative=$2 archive found
+  [ -d "$home/data" ] || return 0
+  found=$(find "$home/data" -mindepth 2 -type f -name 'kiro-credits.*' -print 2>/dev/null | head -n 1)
+  [ -n "$found" ] || return 0
+  archive=$(teardown_ensure_archive_dir "$relative/children") || return 1
+  "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$home/data" "$archive" >/dev/null || {
+    echo "error: kept $home because the Kiro credit records under its data could not be kept in $archive" >&2
+    return 1
+  }
 }
 
 teardown_retire_status() {  # <state> <task-id> [<archive-relative-directory>]
@@ -1218,6 +1236,40 @@ remote_outbox_cleanup() {
   )
 }
 
+# The remote home's Kiro credit records reach this home before the remote home
+# is retired, as data/<id>/ and data/<id>/children/ (fm-remote-secondmate-control.sh
+# credits). A copy that fails or comes back incomplete refuses retirement.
+remote_keep_kiro_credits() {
+  local work rc=0 data_dir entry
+  work=$(mktemp -d "${TMPDIR:-/tmp}/fm-teardown-credits.XXXXXX") || return 1
+  mkdir "$work/records" || rc=1
+  if [ "$rc" -eq 0 ] && ! "$SCRIPT_DIR/fm-on.sh" "$ID" fm-remote-secondmate-control.sh credits "$ID" \
+      < /dev/null > "$work/pack" 2> "$work/err"; then
+    rc=1
+  fi
+  if [ "$rc" -eq 0 ] && ! "$SCRIPT_DIR/fm-kiro-credits.sh" unpack "$work/records" \
+      < "$work/pack" > /dev/null 2>> "$work/err"; then
+    rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    for entry in "$work/records"/* "$work/records"/.[!.]*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      [ "${entry##*/}" = "$ID" ] || { echo "the remote pack holds records of ${entry##*/}" >> "$work/err"; rc=1; }
+    done
+  fi
+  if [ "$rc" -eq 0 ]; then
+    mkdir -p -- "$DATA" && data_dir=$(CDPATH='' cd -- "$DATA" && pwd -P) \
+      && "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$work/records" "$data_dir" > /dev/null 2>> "$work/err" \
+      || rc=1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    [ ! -s "$work/err" ] || cat -- "$work/err" >&2
+    echo "REFUSED: remote secondmate $ID's Kiro credit records could not be copied here before retiring its home; if the remote Firstmate code root predates the credits verb, sync it first" >&2
+  fi
+  rm -rf -- "$work"
+  return "$rc"
+}
+
 remote_secondmate_teardown() {
   local remote_host remote_root remote_home kind route_host route_root route_home out rc tmp
   remote_host=$(fm_meta_get "$META" remote_host)
@@ -1243,6 +1295,7 @@ remote_secondmate_teardown() {
   if [ "$FORCE" != --force ]; then
     secondmate_unresolved_pending_replies_refuse || return 1
   fi
+  remote_keep_kiro_credits || return 1
   "$SCRIPT_DIR/fm-procevent-remote-reply.sh" retire-quiesce-locked "$ID" "$FORCE" >/dev/null 2>&1 || {
     echo "REFUSED: remote secondmate $ID still has an unhandled captured reply" >&2
     return 1
@@ -3879,6 +3932,7 @@ cleanup_firstmate_home_children() {
       child_home=$(fm_meta_get "$child_meta" home)
       [ -n "$child_home" ] || child_home=$child_wt
       if [ -n "$child_home" ] && [ -d "$child_home" ]; then
+        teardown_keep_kiro_credits "$child_home" "$archive_parent/children/$child_id" || return 1
         cleanup_firstmate_home_children "$child_home" "$archive_parent/children/$child_id" || return $?
         remove_firstmate_home "$child_home" "child firstmate home" "$child_id" "$child_backend" || return $?
       fi
@@ -3941,9 +3995,10 @@ cleanup_firstmate_home_children() {
       child_busy_gen=$(cat "$sub_state/$child_id.busy-gen" 2>/dev/null || true)
     fi
     retire_busy_state "$sub_state" "$child_id" "$child_busy_gen" || return 1
-    if [ -e "$sub_state/$child_id.kiro-home" ] || [ -L "$sub_state/$child_id.kiro-home" ]; then
+    if [ -e "$sub_state/$child_id.kiro-home" ] || [ -L "$sub_state/$child_id.kiro-home" ] \
+      || [ -e "$DATA/$archive_parent/children/$child_id/kiro-credits.json" ]; then
       children_archive=$(teardown_ensure_archive_dir "$archive_parent/children") || return 1
-      fm_kiro_retire_task_home "$sub_state" "$child_id" "$children_archive" || return 1
+      fm_kiro_retire_task_home "$sub_state" "$child_id" "$children_archive" --close || return 1
     fi
     teardown_retire_status "$sub_state" "$child_id" "$archive_parent/children/$child_id" || return 1
     fm_wake_queue_prune_task "$sub_state" "$child_id" "$child_t" 2>/dev/null || true
@@ -4032,6 +4087,10 @@ fi
 
 if [ "$KIND" = secondmate ]; then
   preflight_firstmate_home_process_event_tree "$HOME_PATH" "secondmate home" || exit 1
+fi
+
+if [ "$KIND" = secondmate ]; then
+  teardown_keep_kiro_credits "$HOME_PATH" "$ID" || exit 1
 fi
 
 if [ "$KIND" = secondmate ] && [ "$FORCE" = "--force" ]; then
@@ -4533,7 +4592,7 @@ LAUNCH_HOME_TOKEN=$(teardown_launch_home_token "$FM_HOME") || LAUNCH_HOME_TOKEN=
 if [ -n "$LAUNCH_HOME_TOKEN" ]; then
   rm -rf "/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"
 fi
-if ! fm_kiro_retire_task_home "$STATE" "$ID" "$DATA"; then
+if ! fm_kiro_retire_task_home "$STATE" "$ID" "$DATA" --close; then
   echo "error: teardown of $ID stopped before removing its Kiro home; fix the error above and rerun teardown" >&2
   exit 1
 fi

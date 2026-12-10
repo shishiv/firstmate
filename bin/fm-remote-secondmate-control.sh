@@ -13,6 +13,7 @@
 #   fm-remote-secondmate-control.sh observe <id>
 #   fm-remote-secondmate-control.sh sync <id> [<parent-commit>]
 #   fm-remote-secondmate-control.sh update <id>
+#   fm-remote-secondmate-control.sh credits <id>
 #   fm-remote-secondmate-control.sh retire <id> [--force]
 #
 # Remote placement ends here, but the second-mate agent runs only on a session
@@ -40,6 +41,12 @@
 # state/*.meta remains reserved for workers the secondmate supervises.
 # Retirement closes only this secondmate's panes or workspace and never
 # stops the remote Herdr service or removes a sibling secondmate's workspace or panes.
+# credits first records the Kiro homes still in the home, the mate's own in the
+# parent-route state and each live worker's in the home's state, then prints
+# every Kiro credit record in the home as bin/fm-kiro-credits.sh's pack, laid out
+# as <id>/ for the mate's own and <id>/children/ for its workers'. The parent
+# keeps them before it retires the home; a home that is already gone prints an
+# empty pack.
 #
 # Relaunch is not a second lifecycle implementation: it runs the ORDINARY local
 # control plane here, because from this host the mate is a plain local
@@ -69,13 +76,17 @@ REMOTE_HERDR_SESSION=
 export FM_BACKEND_REX_NO_AUTOSTART=1
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
 
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",
 # so recognize an already-retired home before loading them rather than
 # fabricating an unseeded home that every later retirement then refuses.
 # The accepted arguments match the retire dispatcher's.
+if [ "${1:-}" = credits ] && [ "$#" -eq 2 ] && [ ! -e "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; then
+  validate_id "$2"
+  exec "$SCRIPT_DIR/fm-kiro-credits.sh" pack "$TARGET_HOME/data"
+fi
 if [ "${1:-}" = retire ] && [ ! -e "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; then
   case "$#:${3:-}" in
     2:|3:|3:--force) validate_id "$2"; printf 'already-retired: %s\n' "$2"; exit 0 ;;
@@ -530,6 +541,29 @@ cmd_update() {
   cmd_sync "$id"
 }
 
+cmd_credits() {
+  local id=$1 pack kiro_home child rc=0
+  validate_id "$id"
+  validate_home "$id"
+  pack=$(mktemp -d "${TMPDIR:-/tmp}/fm-remote-credits.XXXXXX") || die "cannot create a temporary directory"
+  (
+    FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA" \
+      "$SCRIPT_DIR/fm-kiro-credits.sh" record "$id" >/dev/null || exit 1
+    for kiro_home in "$TARGET_HOME/state"/*.kiro-home; do
+      [ -d "$kiro_home" ] || continue
+      child=${kiro_home##*/}
+      FM_STATE_OVERRIDE="$TARGET_HOME/state" FM_DATA_OVERRIDE="$TARGET_HOME/data" \
+        "$SCRIPT_DIR/fm-kiro-credits.sh" record "${child%.kiro-home}" >/dev/null || exit 1
+    done
+    "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$CONTROL_DATA" "$pack" >/dev/null || exit 1
+    mkdir -p "$pack/$id/children" || exit 1
+    "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$TARGET_HOME/data" "$pack/$id/children" >/dev/null || exit 1
+    "$SCRIPT_DIR/fm-kiro-credits.sh" pack "$pack" || exit 1
+  ) || rc=$?
+  rm -rf -- "$pack"
+  [ "$rc" -eq 0 ] || die "cannot collect the Kiro credit records of $id"
+}
+
 cmd_retire() {
   local id=$1 force=${2:-} recorded_server current_server
   validate_id "$id"
@@ -570,6 +604,7 @@ case "${1:-}" in
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;
   sync) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_sync "$@" ;;
   update) shift; [ "$#" -eq 1 ] || usage; cmd_update "$@" ;;
+  credits) shift; [ "$#" -eq 1 ] || usage; cmd_credits "$1" ;;
   retire) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_retire "$@" ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1" ;;

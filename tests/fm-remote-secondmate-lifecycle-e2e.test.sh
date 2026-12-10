@@ -1874,6 +1874,15 @@ printf 'spawn_gen=remote-retirement-test\n' >> "$TMP_ROOT/remote-meta.tmp"
 mv -- "$TMP_ROOT/remote-meta.tmp" "$PARENT/state/ios.meta"
 cp "$PARENT/state/ios.status" "$TMP_ROOT/remote-status.expected"
 cp "$PARENT/state/ios.meta" "$TMP_ROOT/remote-meta.saved"
+# The mate's own Kiro home and a worker it already cleaned up hold credit
+# records only inside the remote home, which the retirement removes.
+mkdir -p "$REMOTE_HOME/state/parent-route/ios.kiro-home/sessions/ws/sess_remote_mate" \
+  "$REMOTE_HOME/data/done-child"
+printf '{"timestamp":"2026-12-09T10:00:00.000Z","payload":{"type":"session_metadata","key":"creditSplit","value":{"main":2.5,"delegated":0,"auxiliary":0}}}\n' \
+  > "$REMOTE_HOME/state/parent-route/ios.kiro-home/sessions/ws/sess_remote_mate/messages.jsonl"
+printf '{"task":"done-child","stages":[],"unstamped":[],"sessions":[{"session":"sess_done_child","samples":[[1796810000,1.25,0,0]]}],"closed":1796810100}\n' \
+  > "$REMOTE_HOME/data/done-child/kiro-credits.json"
+cp "$REMOTE_HOME/data/done-child/kiro-credits.json" "$TMP_ROOT/done-child-credits.expected"
 sleep 0.2
 kill -0 "$teardown_pid" 2>/dev/null || fail "remote retirement bypassed an active backlog handoff"
 touch "$TMP_ROOT/handoff.release"
@@ -1916,6 +1925,11 @@ cmp -s "$TMP_ROOT/remote-status.expected" "$PARENT/data/ios/status.log" \
   || fail "remote retirement lost the parent-side status history"
 assert_absent "$PARENT/state/ios.status" "remote retirement left the archived status live"
 pass "remote retirement archives the complete parent-side status log when enabled"
+assert_equals sess_remote_mate "$(jq -r '.sessions[0].session' "$PARENT/data/ios/kiro-credits.json" 2>/dev/null)" \
+  "remote retirement lost the mate's own Kiro credits"
+cmp -s "$TMP_ROOT/done-child-credits.expected" "$PARENT/data/ios/children/done-child/kiro-credits.json" \
+  || fail "remote retirement lost the Kiro credits of a worker the mate already cleaned up"
+pass "remote retirement copies the mate's own and its workers' Kiro credit records into the parent home"
 remote_spawn_gen=$(awk -F= '$1 == "spawn_gen" { print substr($0, index($0, "=") + 1) }' "$TMP_ROOT/remote-meta.saved")
 remote_record_archive="$record_export_root/archive/ios/$remote_spawn_gen"
 cmp -s "$TMP_ROOT/remote-meta.saved" "$remote_record_archive/meta" \

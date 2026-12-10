@@ -7445,10 +7445,19 @@ test_status_archive_nested_secondmate_children() {
       printf '{"timestamp":"2026-12-09T10:00:00.000Z","payload":{"type":"session_metadata","key":"creditSplit","value":{"main":2.5,"delegated":0,"auxiliary":0}}}\n' \
         > "$kiro.kiro-home/sessions/ws/sess_${kiro##*/}/messages.jsonl"
     done
+    # Records the homes already hold: an earlier incarnation of the live child
+    # secondmate, a worker each home already cleaned up.
+    mkdir -p "$home/data/nested-sm" "$home/data/done-child" "$nested_home/data/old-gc"
+    printf '{"task":"nested-sm","stages":[],"unstamped":[],"sessions":[{"session":"sess_earlier","samples":[[1796810000,1,0,0]]}]}\n' \
+      > "$home/data/nested-sm/kiro-credits.json"
+    printf '{"task":"done-child","sessions":[],"closed":1796810100}\n' > "$home/data/done-child/kiro-credits.json"
+    printf '{"task":"old-gc","sessions":[],"closed":1796810200}\n' > "$nested_home/data/old-gc/kiro-credits.json"
     if [ "$unsafe" = children ]; then
       mkdir -p "$case_dir/data/task-x1" "$case_dir/outside"
       ln -s "$case_dir/outside" "$case_dir/data/task-x1/children"
     fi
+    cp "$home/data/done-child/kiro-credits.json" "$case_dir/done-child.expected"
+    cp "$nested_home/data/old-gc/kiro-credits.json" "$case_dir/old-gc.expected"
     rc=0
     run_teardown "$case_dir" --force > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     if [ "$unsafe" = children ]; then
@@ -7461,9 +7470,16 @@ test_status_archive_nested_secondmate_children() {
       assert_grep 'parent history' "$case_dir/data/task-x1/status.log" "parent history missing"
       assert_grep 'child history' "$case_dir/data/task-x1/children/nested-sm/status.log" "child history missing"
       assert_grep 'grandchild history' "$case_dir/data/task-x1/children/nested-sm/children/grandchild/status.log" "grandchild history missing"
-      assert_equals sess_nested-sm \
-        "$(jq -r '.sessions[0].session' "$case_dir/data/task-x1/children/nested-sm/kiro-credits.json")" \
-        "the child's Kiro credits must be kept beside its status archive"
+      assert_equals '["sess_earlier","sess_nested-sm"]' \
+        "$(jq -c '[.sessions[].session]' "$case_dir/data/task-x1/children/nested-sm/kiro-credits.json")" \
+        "the child's Kiro credits, its earlier incarnation's included, must be kept beside its status archive"
+      case "$(jq .closed "$case_dir/data/task-x1/children/nested-sm/kiro-credits.json")" in
+        null|*[!0-9]*) fail "a forced child's kept record must end its run" ;;
+      esac
+      cmp -s "$case_dir/done-child.expected" "$case_dir/data/task-x1/children/done-child/kiro-credits.json" \
+        || fail "a worker the secondmate already cleaned up lost its Kiro credits"
+      cmp -s "$case_dir/old-gc.expected" "$case_dir/data/task-x1/children/nested-sm/children/old-gc/kiro-credits.json" \
+        || fail "a worker the nested secondmate already cleaned up lost its Kiro credits"
       assert_equals sess_grandchild \
         "$(jq -r '.sessions[0].session' "$case_dir/data/task-x1/children/nested-sm/children/grandchild/kiro-credits.json")" \
         "the grandchild's Kiro credits must be kept beside its status archive"
@@ -7474,6 +7490,30 @@ test_status_archive_nested_secondmate_children() {
     fi
   done
   pass "forced secondmate retirement preserves two descendant levels, their Kiro credits included, and refuses linked child directories"
+}
+
+test_secondmate_retirement_keeps_its_workers_kiro_credits() {
+  local case_dir home rc
+  case_dir=$(make_case secondmate-keeps-credits)
+  write_meta "$case_dir" local-only secondmate
+  home="$case_dir/secondmate-home"
+  mkdir -p "$home/state" "$home/data/done-child" "$home/config" "$home/projects"
+  printf 'task-x1\n' > "$home/.fm-secondmate-home"
+  printf 'home=%s\n' "$home" >> "$case_dir/state/task-x1.meta"
+  printf '{"task":"done-child","sessions":[{"session":"sess_done","samples":[[1796810000,3,0,0]]}],"closed":1796810100}\n' \
+    > "$home/data/done-child/kiro-credits.json"
+  printf '{"task":"done-child","sessions":[],"closed":1796800000}\n' > "$home/data/done-child/kiro-credits.1.json"
+  cp "$home/data/done-child/kiro-credits.json" "$case_dir/current.expected"
+  cp "$home/data/done-child/kiro-credits.1.json" "$case_dir/earlier.expected"
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "secondmate retirement: $(cat "$case_dir/stderr")"
+  assert_absent "$home" "secondmate retirement retained its home"
+  cmp -s "$case_dir/current.expected" "$case_dir/data/task-x1/children/done-child/kiro-credits.json" \
+    || fail "secondmate retirement lost a cleaned-up worker's Kiro credits"
+  cmp -s "$case_dir/earlier.expected" "$case_dir/data/task-x1/children/done-child/kiro-credits.1.json" \
+    || fail "secondmate retirement lost an earlier run's Kiro credits"
+  pass "retiring a secondmate keeps the Kiro credit records of the workers it already cleaned up"
 }
 
 # A fake lsof marks the first reaper scan and writes the worker's last change
@@ -7615,6 +7655,7 @@ test_record_export_archives_before_teardown_or_preserves_sources_on_failure
 test_record_export_captures_forced_secondmate_sub_state
 test_record_export_waits_for_endpoint_quiescence_before_archiving
 test_status_archive_nested_secondmate_children
+test_secondmate_retirement_keeps_its_workers_kiro_credits
 test_status_archive_missing_status_noop
 test_status_archive_reuse_and_retention
 test_status_archive_unsafe_paths_refuse

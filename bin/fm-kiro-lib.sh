@@ -560,16 +560,21 @@ fm_kiro_build_task_home() {  # <kiro-home> <v2-agent-name-or-empty> <turn-end-pa
 # it holds Kiro sessions: what they spent is first kept in
 # <data-dir>/<id>/kiro-credits.json (bin/fm-kiro-credits.sh owns the record),
 # and the home is removed only after that succeeded. bin/fm-teardown.sh retires
-# a task's home and the homes of a forced secondmate's children here, and
-# bin/fm-spawn.sh retires a respawned or relaunched task's home here before
-# rebuilding it. A home that is already gone is a success; a record that cannot
-# be written keeps the home and returns 1.
-fm_kiro_retire_task_home() {  # <state-dir> <task-id> <data-dir>
-  local state=${1%/} id=$2 data=${3%/} home
+# a task's home and the homes of a forced secondmate's children here with
+# --close, which ends the task's run in its record even when the home is
+# already gone, and bin/fm-spawn.sh retires a respawned or relaunched task's
+# home here without it before rebuilding it. A home that is already gone is a
+# success; a record that cannot be written keeps the home and returns 1.
+fm_kiro_retire_task_home() {  # <state-dir> <task-id> <data-dir> [--close]
+  local state=${1%/} id=$2 data=${3%/} close=${4:-} home
   fm_kiro_slug_valid "$id" || return 1
   home="$state/$id.kiro-home"
-  [ -e "$home" ] || [ -L "$home" ] || return 0
-  if ! FM_STATE_OVERRIDE=$state FM_DATA_OVERRIDE=$data "$FM_KIRO_CREDITS" record "$id" >/dev/null; then
+  if [ ! -e "$home" ] && [ ! -L "$home" ]; then
+    [ "$close" = --close ] || return 0
+    [ -e "$data/$id/kiro-credits.json" ] || [ -L "$data/$id/kiro-credits.json" ] || return 0
+  fi
+  # shellcheck disable=SC2086 # $close is empty or the one word --close.
+  if ! FM_STATE_OVERRIDE=$state FM_DATA_OVERRIDE=$data "$FM_KIRO_CREDITS" record "$id" $close >/dev/null; then
     echo "error: kept $home because what its Kiro sessions spent could not be recorded in $data/$id/kiro-credits.json" >&2
     return 1
   fi
