@@ -202,16 +202,22 @@ fm_kiro_link_user_skills() {  # <kiro-home>
 # made after Firstmate's own entries so those win a name collision and nothing
 # is written through a link. Each link names the entry inside the user's folder,
 # so an edit, a retargeted user link, or an agent added inside a linked subfolder
-# shows through at once; a new top-level entry shows at the next spawn or
-# relaunch. Hidden entries, such as Kiro Crew's lease and metadata folders, are
-# not agents and stay out. A worktree's own .kiro/agents still wins, and
-# teardown's rm -rf removes the links, never their targets.
+# shows through at once; a new top-level entry shows at the next spawn,
+# relaunch, or primary launch. Every top-level link is dropped first, because the
+# primary's home persists across launches and would otherwise keep a link to an
+# agent since removed or renamed; Firstmate's own entries and anything Kiro
+# writes there are never links. Hidden entries, such as Kiro Crew's lease and
+# metadata folders, are not agents and stay out. A worktree's own .kiro/agents
+# still wins, and teardown's rm -rf removes the links, never their targets.
 fm_kiro_link_user_agents() {  # <kiro-home>
   local home=$1 src entry
   [ -n "$home" ] || return 1
+  fm_kiro_safe_dir "$home/agents" || return 1
+  for entry in "$home/agents"/*; do
+    [ ! -L "$entry" ] || rm -f -- "$entry" || return 1
+  done
   [ -n "${HOME:-}" ] && [ -d "$HOME/.kiro/agents" ] || return 0
   src=$(cd -- "$HOME/.kiro/agents" 2>/dev/null && pwd -P) || return 0
-  fm_kiro_safe_dir "$home/agents" || return 1
   for entry in "$src"/*; do
     [ -e "$entry" ] || continue
     [ ! -e "$home/agents/${entry##*/}" ] && [ ! -L "$home/agents/${entry##*/}" ] || continue

@@ -22,6 +22,9 @@
 # The generated settings disable Kiro knowledge indexing, so Firstmate's data/
 # is never copied into Kiro's global knowledge store or hardlinked from it, and
 # the default agent then offers no knowledge tool (docs/verification/runtime-backends.md).
+# Every launch relinks the captain's ~/.kiro/skills and each top-level entry of
+# ~/.kiro/agents into that home and drops a link an earlier launch left
+# (bin/fm-kiro-lib.sh's fm_kiro_link_user_skills and fm_kiro_link_user_agents).
 #
 # A home's config/kiro-account pins the Kiro login this primary runs on, the
 # same pin its Kiro workers use (docs/configuration.md "Worker account pin";
@@ -116,6 +119,10 @@ else
     exit 1
   }
 fi
+fm_kiro_link_user_agents "$KIRO_HOME_DIR" || {
+  echo "error: could not link the user's Kiro agents into $KIRO_HOME_DIR/agents" >&2
+  exit 1
+}
 
 export FM_HOME
 export KIRO_HOME="$KIRO_HOME_DIR"
