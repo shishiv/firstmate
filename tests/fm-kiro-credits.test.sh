@@ -266,7 +266,7 @@ archive_listing() {  # <dir> -> every file with its checksum
 }
 
 test_keep_moves_a_home_s_records_into_the_archive() {
-  local home src archive before
+  local home src archive before rc out
   home=$(new_home keep)
   close_run "$home" >/dev/null || fail "record failed"
   src="$TMP_ROOT/keep-src"
@@ -293,9 +293,10 @@ test_keep_moves_a_home_s_records_into_the_archive() {
   ln -s "$TMP_ROOT/outside" "$archive/sm2"
   mkdir -p "$src/sm2"
   cp "$src/fx/kiro-credits.4.json" "$src/sm2/kiro-credits.json"
-  if "$CREDITS" keep "$src" "$archive" >/dev/null 2>&1; then
-    fail "keep must refuse an archive path through a symlink"
-  fi
+  rc=0
+  out=$("$CREDITS" keep "$src" "$archive" 2>&1) || rc=$?
+  expect_code 1 "$rc" "keep must refuse an archive path through a symlink"
+  assert_contains "$out" "unsafe archive directory: $archive/sm2" "the refusal must name the symlinked directory"
   assert_absent "$TMP_ROOT/outside" "keep must not write through a symlink"
   pass "keep moves current, numbered, unreadable, and nested records into the archive by the run rule, skips dot directories, and changes nothing the second time"
 }

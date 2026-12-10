@@ -455,12 +455,13 @@ keep_file() {  # <kind> <file> <archive-subdir>
 }
 
 do_keep() {  # <source-data-dir> <archive-dir>
-  local src=${1%/} archive=${2%/} kind rel file
+  local src=${1%/} archive=${2%/} kind rel file dir
   [ -d "$archive" ] && [ ! -L "$archive" ] || fail "the archive directory $archive does not exist"
   [ -d "$src" ] || { echo "nothing to keep: no $src"; return 0; }
   record_files "$src" > "$WORK/files.tsv" || fail "cannot list the credit records in $src"
   while IFS="$(printf '\t')" read -r kind rel file; do
-    keep_file "$kind" "$file" "$(archive_subdir "$archive" "$rel")"
+    dir=$(archive_subdir "$archive" "$rel") || exit 1
+    keep_file "$kind" "$file" "$dir"
   done < "$WORK/files.tsv"
   echo "kept $(wc -l < "$WORK/files.tsv" | tr -d ' ') credit files from $src in $archive"
 }
