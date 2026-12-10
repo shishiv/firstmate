@@ -4411,16 +4411,21 @@ kiro_tl_quiet_record() {  # <dir>
 
 # A resumed error stop leaves no turn end to wake anyone, so its leg ends once
 # the ledger holds <rows> rows.
+kiro_tl_rows() {  # <dir>
+  [ -f "$1/state/.kiro-turn-limit-k1" ] || { echo 0; return; }
+  wc -l < "$1/state/.kiro-turn-limit-k1" | tr -d ' '
+}
+
 kiro_tl_rows_leg() {  # <dir> <tag> <rows>
   local pid i=0
   run_kiro_turn_limit_leg "$1" "$2"; pid=$LIVENESS_PID
-  while [ "$(wc -l < "$1/state/.kiro-turn-limit-k1" 2>/dev/null || echo 0)" -lt "$3" ] && [ "$i" -lt 300 ]; do
+  while [ "$(kiro_tl_rows "$1")" -lt "$3" ] && [ "$i" -lt 300 ]; do
     sleep 0.1; i=$((i + 1))
   done
   sleep 1
   kill_liveness_leg "$pid"
   drain_liveness_wakes "$1"
-  [ "$(wc -l < "$1/state/.kiro-turn-limit-k1" 2>/dev/null || echo 0)" -ge "$3" ] \
+  [ "$(kiro_tl_rows "$1")" -ge "$3" ] \
     || fail "the watcher leg $2 never recorded the stop: $(cat "$1/watch-$2.out" "$1/watch-$2.err")"
 }
 
