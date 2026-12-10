@@ -576,17 +576,28 @@ fm_kiro_retire_task_home() {  # <state-dir> <task-id> <data-dir>
   rm -rf -- "$home"
 }
 
-# fm_kiro_seed_engine <kiro-home> [<engine-source-dir>]
+# fm_kiro_seed_engine <kiro-home> [<engine-source-dir>] [<kiro-bin>]
 #
 # Gives a task's KIRO_DATA_DIR (<kiro-home>/data) the Kiro engine the ordinary
-# login already extracted - bun, node, tui.js with their .sha256 files, and the
-# kas payload - as copy-on-write clones, before the agent launches. Kiro
-# extracts that engine (about 430 MB) into every KIRO_DATA_DIR it is given, and
-# firstmate gives each task its own, so a fleet of tasks holds one copy each;
-# clones of an engine whose hashes already match let each task share the blocks.
+# login already extracted, as copy-on-write clones, before the agent launches.
+# Kiro extracts that engine (about 460 MB) into every KIRO_DATA_DIR it is given,
+# and firstmate gives each task its own, so a fleet of tasks holds one copy
+# each; clones of an engine Kiro accepts let each task share the blocks.
 # Whether Kiro then skips its own extraction is Kiro's decision and is measured
 # in docs/configuration.md ("Kiro engine reuse"): if it extracts anyway it writes
 # over the clones and nothing is lost but the clone.
+#
+# Two engine layouts exist. kiro-cli 3.10.0 and later extract into
+# runtime/<version>-<hash>/ and write its .complete marker last; that directory
+# is cloned whole, under a temporary name renamed into place only once the
+# clone finished, so a task never sees a .complete over a partial engine, and
+# the runtime/<version>-<hash>.lock file Kiro holds beside it is not cloned.
+# When the source holds more than one complete runtime, the one whose version
+# <kiro-bin> --version prints (kiro-cli on PATH by default) is chosen, and the
+# newest complete one when none or several match. A source with no complete
+# runtime falls back to the older layout: bun, node, tui.js with their .sha256
+# files, and the kas payload directly under the source, each payload cloned
+# before its .sha256 so a hash file never names a file that is not there yet.
 #
 # Opt-in through config/kiro-engine-reflink (bin/fm-spawn.sh reads it). The
 # source defaults to the ordinary data root's kiro-cli directory and can be
@@ -595,14 +606,17 @@ fm_kiro_retire_task_home() {  # <state-dir> <task-id> <data-dir>
 # leaves <kiro-home>/data as it found it and returns 1, so a launch is never
 # slowed by a full copy that would save nothing. An item already in the data
 # directory (an earlier spawn's seed, or an engine Kiro extracted itself, as a
-# relaunch finds) is left alone, never cloned over or removed. Each payload lands
-# before its .sha256, so a hash file never names a file that is not there yet.
+# relaunch finds) is left alone, never cloned over or removed.
 FM_KIRO_ENGINE_ITEMS='bun bun.sha256 node node.sha256 tui.js tui.js.sha256 kas'
 
 fm_kiro_seed_engine() {
-  local home=$1 src=${2:-${FM_KIRO_ENGINE_SOURCE:-${XDG_DATA_HOME:-$HOME/.local/share}/kiro-cli}} data item created=
+  local home=$1 src=${2:-${FM_KIRO_ENGINE_SOURCE:-${XDG_DATA_HOME:-$HOME/.local/share}/kiro-cli}} data item created='' runtime
   data="$home/data"
   [ -d "$src" ] && [ -d "$home" ] || return 1
+  if runtime=$(fm_kiro_engine_runtime "$src" "${3:-kiro-cli}"); then
+    fm_kiro_seed_runtime "$src/runtime/$runtime" "$data" "$runtime"
+    return
+  fi
   [ -f "$src/bun" ] && [ -f "$src/node" ] && [ -f "$src/tui.js" ] || return 1
   mkdir -p "$data" || return 1
   for item in $FM_KIRO_ENGINE_ITEMS; do
@@ -616,6 +630,57 @@ fm_kiro_seed_engine() {
     fi
     created="$created $item"
   done
+}
+
+# Prints the name of the complete runtime directory under <source>/runtime to
+# seed from, or returns 1 when there is none (see fm_kiro_seed_engine).
+fm_kiro_engine_runtime() {  # <engine-source-dir> <kiro-bin>
+  local dir name version newest='' complete=0 matches=0 match=''
+  for dir in "$1"/runtime/*/; do
+    dir=${dir%/}
+    [ -f "$dir/.complete" ] || continue
+    name=${dir##*/}
+    complete=$((complete + 1))
+    if [ -z "$newest" ] || [ "$dir/.complete" -nt "$1/runtime/$newest/.complete" ]; then
+      newest=$name
+    fi
+  done
+  [ -n "$newest" ] || return 1
+  [ "$complete" -gt 1 ] || { printf '%s\n' "$newest"; return 0; }
+  version=$("$2" --version 2>/dev/null | awk 'NR == 1 { print $NF }') || version=
+  if [ -n "$version" ]; then
+    for dir in "$1/runtime/$version"-*/; do
+      [ -f "$dir.complete" ] || continue
+      dir=${dir%/}
+      match=${dir##*/}
+      matches=$((matches + 1))
+    done
+  fi
+  if [ "$matches" -eq 1 ]; then
+    printf '%s\n' "$match"
+  else
+    printf '%s\n' "$newest"
+  fi
+}
+
+fm_kiro_seed_runtime() {  # <source-runtime-dir> <kiro-data-dir> <runtime-name>
+  local src=$1 data=$2 name=$3 made_data='' made_runtime='' staging
+  if [ -e "$data/runtime/$name" ] || [ -L "$data/runtime/$name" ]; then
+    return 0
+  fi
+  [ -d "$data" ] || { mkdir "$data" || return 1; made_data=1; }
+  if [ ! -d "$data/runtime" ]; then
+    mkdir "$data/runtime" || { [ -z "$made_data" ] || rmdir "$data"; return 1; }
+    made_runtime=1
+  fi
+  staging="$data/runtime/.$name.fm-seed.$$"
+  if fm_kiro_clone "$src" "$staging" && mv -- "$staging" "$data/runtime/$name"; then
+    return 0
+  fi
+  rm -rf -- "$staging"
+  [ -z "$made_runtime" ] || rmdir "$data/runtime" 2>/dev/null
+  [ -z "$made_data" ] || rmdir "$data" 2>/dev/null
+  return 1
 }
 
 fm_kiro_unseed_engine() {  # <kiro-data-dir> <space-separated items>

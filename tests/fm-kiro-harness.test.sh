@@ -2401,6 +2401,9 @@ for a in "\$@"; do [ "\$a" = --reflink=always ] || args+=("\$a"); done
 if [ '$mode' = fail-node ]; then
   case "\$*" in *node) exit 1 ;; esac
 fi
+if [ '$mode' = fail-runtime ]; then
+  case "\$*" in */runtime/*) /bin/cp "\${args[@]}"; rm -f "\${args[\${#args[@]}-1]}/node"; exit 1 ;; esac
+fi
 exec /bin/cp "\${args[@]}"
 SH
   chmod +x "$dir/cp"
@@ -2482,15 +2485,128 @@ test_kiro_engine_seed_never_overwrites_or_removes_an_engine_already_in_the_data_
   pass "fm_kiro_seed_engine: leaves an engine already in the data directory alone, on success and on failure"
 }
 
+# make_runtime_source <dir> <runtime> [<age>]: the layout kiro-cli 3.10.0 and
+# later extract, runtime/<version>-<hash>/ finished by its .complete marker,
+# beside the lock Kiro holds while extracting and the login it must never share.
+# <age> (a touch -d date) backdates the marker.
+make_runtime_source() {
+  local dir=$1 name=$2 age=${3:-} rt
+  rt="$dir/runtime/$name"
+  mkdir -p "$rt/kas/node_modules/pkg"
+  printf 'bun-%s\n' "$name" > "$rt/bun"; chmod +x "$rt/bun"
+  printf 'node-%s\n' "$name" > "$rt/node"; chmod +x "$rt/node"
+  printf 'tui-%s\n' "$name" > "$rt/tui.js"
+  printf 'jsc-%s\n' "$name" > "$rt/tui.js.jsc"
+  printf 'kas-%s\n' "$name" > "$rt/kas/node_modules/pkg/index.js"
+  printf '%s\n' "$name" > "$rt/.complete"
+  [ -z "$age" ] || touch -d "$age" "$rt/.complete"
+  : > "$dir/runtime/$name.lock"
+  printf 'SECRET-LOGIN\n' > "$dir/data.sqlite3"
+}
+
+# seed_engine <home> <source> [<kiro-bin>]: fm_kiro_seed_engine as fm-spawn calls it.
+seed_engine() {
+  PATH="$w/bin:$BASE_PATH" bash -c '. "$0/bin/fm-kiro-lib.sh"; fm_kiro_seed_engine "$1" "$2" "${3:-}"' "$ROOT" "$@"
+}
+
+test_kiro_engine_seed_clones_a_versioned_runtime_whole_and_nothing_beside_it() {
+  local w src home log f rt=3.10.0-684e1e0685aebdae
+  w="$TMP_ROOT/engine-seed-runtime"; src="$w/src"; home="$w/kiro-home"; log="$w/cp.log"
+  mkdir -p "$home"
+  make_runtime_source "$src" "$rt"
+  # What 3.10.0 leaves of an older engine beside its runtime is not an engine.
+  printf 'old-node\n' > "$src/node"; printf 'h\n' > "$src/node.sha256"
+  mkdir -p "$src/runtime/3.11.0-unfinished"; printf 'half\n' > "$src/runtime/3.11.0-unfinished/bun"
+  : > "$log"
+  make_clone_cp "$w/bin" "$log" ok
+  seed_engine "$home" "$src" || fail "a complete versioned runtime on a cloning filesystem must seed"
+  for f in bun node tui.js tui.js.jsc kas/node_modules/pkg/index.js .complete; do
+    cmp -s "$src/runtime/$rt/$f" "$home/data/runtime/$rt/$f" || fail "the runtime file $f must be cloned byte for byte"
+  done
+  [ -x "$home/data/runtime/$rt/bun" ] || fail "a cloned runtime binary must keep its execute bit"
+  assert_absent "$home/data/runtime/$rt.lock" "the lock Kiro holds while extracting must never be cloned"
+  assert_absent "$home/data/runtime/3.11.0-unfinished" "a runtime without its .complete marker is not an engine"
+  assert_absent "$home/data/node" "the older layout's leftovers must not be cloned beside a versioned runtime"
+  assert_absent "$home/data/data.sqlite3" "a login database must never be cloned into a task"
+  [ "$(find "$home/data/runtime" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] \
+    || fail "only the runtime itself may land, no staging copy: $(ls -A "$home/data/runtime")"
+  assert_contains "$(cat "$log")" "--reflink=always" "the runtime clone must demand copy-on-write, never a full copy"
+  pass "fm_kiro_seed_engine: clones a complete versioned runtime whole, without its lock or anything beside it"
+}
+
+test_kiro_engine_seed_of_a_versioned_runtime_is_all_or_nothing() {
+  local w src home log
+  w="$TMP_ROOT/engine-seed-runtime-refused"; src="$w/src"; home="$w/kiro-home"; log="$w/cp.log"
+  mkdir -p "$home"
+  make_runtime_source "$src" 3.10.0-abc
+  : > "$log"
+  make_clone_cp "$w/bin" "$log" fail-runtime
+  if seed_engine "$home" "$src"; then
+    fail "a filesystem that cannot clone the runtime must refuse the seed"
+  fi
+  assert_absent "$home/data" "a refused seed must leave no half-cloned runtime and no directory it made"
+  # A data directory that already held another runtime keeps it, and only it.
+  mkdir -p "$home/data/runtime/3.9.0-old"; printf 'own\n' > "$home/data/runtime/3.9.0-old/bun"
+  if seed_engine "$home" "$src"; then
+    fail "a clone failure must still refuse the seed"
+  fi
+  [ "$(ls -A "$home/data/runtime")" = 3.9.0-old ] \
+    || fail "a refused seed must remove only what it created: $(ls -A "$home/data/runtime")"
+  rm -f "$src/runtime/3.10.0-abc/.complete"
+  make_clone_cp "$w/bin" "$log" ok
+  rm -rf "$home/data"
+  if seed_engine "$home" "$src"; then
+    fail "a runtime Kiro has not marked complete, and no older engine, must be refused"
+  fi
+  assert_absent "$home/data" "an incomplete source must clone nothing"
+  pass "fm_kiro_seed_engine: a versioned runtime is cloned all or nothing, and only once Kiro marked it complete"
+}
+
+test_kiro_engine_seed_leaves_a_runtime_already_in_the_data_directory_alone() {
+  local w src home log rt=3.10.0-abc
+  w="$TMP_ROOT/engine-seed-runtime-existing"; src="$w/src"; home="$w/kiro-home"; log="$w/cp.log"
+  mkdir -p "$home/data/runtime/$rt"
+  printf 'own-bun\n' > "$home/data/runtime/$rt/bun"
+  make_runtime_source "$src" "$rt"
+  : > "$log"
+  make_clone_cp "$w/bin" "$log" ok
+  seed_engine "$home" "$src" || fail "a data directory that already holds the runtime must count as seeded"
+  [ "$(cat "$home/data/runtime/$rt/bun")" = own-bun ] || fail "an existing runtime must not be cloned over"
+  assert_absent "$home/data/runtime/$rt/node" "an existing runtime must not be filled in or nested"
+  [ ! -s "$log" ] || fail "an existing runtime must not be cloned at all: $(cat "$log")"
+  pass "fm_kiro_seed_engine: leaves a runtime already in the data directory alone"
+}
+
+test_kiro_engine_seed_picks_the_runtime_of_the_running_kiro_version() {
+  local w src home log
+  w="$TMP_ROOT/engine-seed-runtime-version"; src="$w/src"; home="$w/kiro-home"; log="$w/cp.log"
+  mkdir -p "$home"
+  make_runtime_source "$src" 3.10.0-aaa '2026-12-01 10:00'
+  make_runtime_source "$src" 3.11.0-bbb '2026-12-08 10:00'
+  : > "$log"
+  make_clone_cp "$w/bin" "$log" ok
+  printf '#!/bin/sh\necho "kiro-cli 3.10.0"\n' > "$w/bin/kiro-310"; chmod +x "$w/bin/kiro-310"
+  seed_engine "$home" "$src" "$w/bin/kiro-310" || fail "a source with two complete runtimes must seed"
+  assert_present "$home/data/runtime/3.10.0-aaa/.complete" "the runtime of the version the task runs must be chosen"
+  assert_absent "$home/data/runtime/3.11.0-bbb" "only one runtime is cloned"
+  rm -rf "$home/data"
+  seed_engine "$home" "$src" "$w/bin/no-such-kiro" || fail "an unknown version must still seed"
+  assert_present "$home/data/runtime/3.11.0-bbb/.complete" "with no version to match, the newest complete runtime is chosen"
+  assert_absent "$home/data/runtime/3.10.0-aaa" "only one runtime is cloned"
+  pass "fm_kiro_seed_engine: picks the runtime of the running Kiro version, else the newest complete one"
+}
+
 test_kiro_spawn_seeds_the_engine_only_when_the_home_opts_in() {
   local id rec out kh
+  # Every case pins the ordinary data root inside its own home, so the seed
+  # never reads the engine of whoever runs the suite.
   id="kiro-engine-z14-$$"
   rec=$(make_kiro_spawn_case engine-optin "$id")
   read_kiro_spawn_record "$rec"
   make_engine_source "$HOME_DIR/.local/share/kiro-cli"
   make_clone_cp "$FAKEBIN_DIR" "$CASE_DIR/cp.log" ok
   kh="$HOME_DIR/state/$id.kiro-home"
-  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
+  out=$(XDG_DATA_HOME="$HOME_DIR/.local/share" run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
   assert_absent "$kh/data/bun" "a home that did not opt in must not clone anything"
   if grep -q '/kiro-cli/' "$CASE_DIR/cp.log" 2>/dev/null; then fail "a home that did not opt in must not run the engine clone"; fi
 
@@ -2501,18 +2617,29 @@ test_kiro_spawn_seeds_the_engine_only_when_the_home_opts_in() {
   make_clone_cp "$FAKEBIN_DIR" "$CASE_DIR/cp.log" ok
   : > "$HOME_DIR/config/kiro-engine-reflink"
   kh="$HOME_DIR/state/$id.kiro-home"
-  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
+  out=$(XDG_DATA_HOME="$HOME_DIR/.local/share" run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
   assert_present "$kh/data/bun" "an opted-in home must clone the shared engine into the task's data directory"
   assert_present "$kh/data/tui.js.sha256" "the hash files must come with the engine"
   assert_absent "$kh/data/data.sqlite3" "the shared login database must never reach a task"
   assert_not_contains "$out" "could not be seeded" "a successful clone must not warn"
+
+  id="kiro-engine-z17-$$"
+  rec=$(make_kiro_spawn_case engine-optin-runtime "$id")
+  read_kiro_spawn_record "$rec"
+  make_runtime_source "$HOME_DIR/.local/share/kiro-cli" 3.10.0-abc
+  make_clone_cp "$FAKEBIN_DIR" "$CASE_DIR/cp.log" ok
+  : > "$HOME_DIR/config/kiro-engine-reflink"
+  kh="$HOME_DIR/state/$id.kiro-home"
+  out=$(XDG_DATA_HOME="$HOME_DIR/.local/share" run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
+  assert_present "$kh/data/runtime/3.10.0-abc/.complete" "an opted-in home must clone a kiro-cli 3.10.0 runtime into the task"
+  assert_not_contains "$out" "could not be seeded" "a successful runtime clone must not warn"
 
   id="kiro-engine-z16-$$"
   rec=$(make_kiro_spawn_case engine-optin3 "$id")
   read_kiro_spawn_record "$rec"
   : > "$HOME_DIR/config/kiro-engine-reflink"
   kh="$HOME_DIR/state/$id.kiro-home"
-  out=$(run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
+  out=$(XDG_DATA_HOME="$HOME_DIR/.local/share" run_kiro_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" --model auto)
   assert_contains "$out" "config/kiro-engine-reflink is set but $id's Kiro data directory could not be seeded" \
     "an opted-in home with no engine to share must say so once and carry on"
   assert_present "$kh" "a failed seed must never stop the launch"
@@ -2594,6 +2721,10 @@ test_kiro_primary_launcher_uses_the_account_pin
 test_kiro_engine_seed_clones_only_the_engine_and_each_payload_before_its_hash
 test_kiro_engine_seed_is_all_or_nothing_and_needs_a_complete_source
 test_kiro_engine_seed_never_overwrites_or_removes_an_engine_already_in_the_data_directory
+test_kiro_engine_seed_clones_a_versioned_runtime_whole_and_nothing_beside_it
+test_kiro_engine_seed_of_a_versioned_runtime_is_all_or_nothing
+test_kiro_engine_seed_leaves_a_runtime_already_in_the_data_directory_alone
+test_kiro_engine_seed_picks_the_runtime_of_the_running_kiro_version
 test_kiro_spawn_seeds_the_engine_only_when_the_home_opts_in
 test_kiro_teardown_removes_every_artifact
 test_kiro_teardown_keeps_what_the_sessions_spent
