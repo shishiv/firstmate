@@ -101,8 +101,10 @@
 #   this runner resolves to the repository's PRIMARY checkout, every executing
 #   mode refuses before selecting a suite: the suite creates and switches
 #   branches, and the primary is the checkout every linked worktree resolves
-#   against. Inspection modes execute nothing and stay available, and a run with
-#   no FM_TASK_ID set is unchanged.
+#   against. A checkout with no linked worktree is not that primary - the
+#   worker's own worktree is always linked to it - so a scratch clone or a
+#   `git init` copy still runs. Inspection modes execute nothing and stay
+#   available, and a run with no FM_TASK_ID set is unchanged.
 #
 # Exit status is non-zero if any selected script exits non-zero, a configured
 # --fail-on-gate-skip token appears, the measured duration exceeds
@@ -257,7 +259,8 @@ now_iso() {
 # and unlike comparing top-level paths it still holds when the primary is
 # reached through a different path. When git resolves neither directory - a
 # non-repository fixture, a detached copy - nothing proves this is the primary,
-# so the run proceeds.
+# so the run proceeds. A repository with no linked worktree cannot be the
+# primary a worker's own linked worktree resolves against.
 refuse_primary_checkout_for_task() {
   local task_id git_dir common_dir top
   task_id=${FM_TASK_ID:-}
@@ -268,6 +271,7 @@ refuse_primary_checkout_for_task() {
     && common_dir=$(cd "$common_dir" 2>/dev/null && pwd -P) || common_dir=
   [ -n "$git_dir" ] && [ -n "$common_dir" ] || return 0
   [ "$git_dir" = "$common_dir" ] || return 0
+  [ "$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | grep -c '^worktree ')" -gt 1 ] || return 0
   top=$(cd "$ROOT" && pwd -P)
   die "refusing to run in the repository primary checkout $top while FM_TASK_ID=$task_id is set; run from the assigned task worktree instead"
 }
