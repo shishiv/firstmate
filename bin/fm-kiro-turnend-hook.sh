@@ -24,7 +24,8 @@
 #                        bin/fm-kiro-worker-background-pretool-check.sh) before
 #                        recording the native progress marker
 #   PostToolUse       -> native progress marker
-#   Stop              -> idle kiro-hook plus the guarded turn-ended notification
+#   Stop              -> idle kiro-hook plus the guarded turn-ended notification,
+#                        unless a sub-agent still runs (Sub-agent sessions, below)
 #
 # Worker guard: every tool call of a ship or scout, and of its sub-agent
 # sessions, goes through bin/fm-worker-guard-pretool-check.sh, which refuses
@@ -50,8 +51,10 @@
 # 3.8.2 a sub-agent such as the oracle made its tool calls under the worker's
 # own session id, so delivery waits while an invoke_sub_agent call is in flight
 # (.fm-kiro-subagents/, keyed by that call's input and cleared by its
-# PostToolUse and by every prompt and turn end); a sub-agent that runs as a
-# session of its own never gets steering (Sub-agent sessions, below). An idle
+# PostToolUse and by every prompt and turn end); once Kiro's records name the
+# worker's session as a sub-agent session's parent, its sub-agents have
+# sessions of their own, which never get steering (Sub-agent sessions, below),
+# so the worker's own calls drop those markers and deliver. An idle
 # worker makes no tool calls; its doorbell stays the typed one
 # (bin/fm-task-inbox-lib.sh). A turn
 # that a doorbell started (.fm-kiro-doorbell-turn, written by UserPromptSubmit
@@ -93,6 +96,15 @@
 # turn-ended touch, no session record, and no `blocked:` line. A session whose
 # record is absent or names no parent is the worker's own and keeps every check
 # above (verified live on 3.10.0, docs/verification/runtime-backends.md).
+# A sub-agent runs in the background: the worker's invoke_sub_agent call gets
+# no PostToolUse, the worker's turn may end while it works, and its end starts
+# the worker's next turn as a prompt. A ship or scout Stop whose running_jobs
+# lists a job of kind "subagent" is therefore no turn end: the worker stays
+# busy, its progress is refreshed, and no turn-ended notification is written,
+# so firstmate's busy-turn bound, not an idle verdict, judges the wait. A
+# background job of any other kind, such as a shell, may never end and leaves
+# that Stop an ordinary turn end, and so does a second mate's Stop, because its
+# parent exempts a busy mate from the wake-loop stall alarm.
 #
 # Task binding: the per-task KIRO_HOME (--kiro-home, else the inherited
 # KIRO_HOME) holds the isolated-home pointer whose token must match its
@@ -575,16 +587,43 @@ kiro_subagents_clear() {
   find "$KIRO_SUBAGENTS" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null || true
 }
 
+# Whether an invoke_sub_agent call is in flight under this session's id. A
+# marker holds only while this session has started no sub-agent session of its
+# own: once Kiro's records name this session as a parent, its sub-agents run
+# under their own session ids, so a call under this one is the worker's own and
+# the markers, which no PostToolUse will clear, are dropped.
+kiro_subagent_in_flight() {
+  local meta
+  [ -n "$KIRO_SUBAGENTS" ] && [ -d "$KIRO_SUBAGENTS" ] \
+    && [ -n "$(find "$KIRO_SUBAGENTS" -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null)" ] || return 1
+  [ -n "$HOOK_SESSION_ID" ] || return 0
+  for meta in "$KIRO_HOME_DIR"/sessions/*/*/session.json; do
+    [ -f "$meta" ] || continue
+    [ "$(jq -r '.parentSessionId // empty' "$meta" 2>/dev/null)" = "$HOOK_SESSION_ID" ] || continue
+    kiro_subagents_clear
+    return 1
+  done
+  return 0
+}
+
+# Whether this Stop leaves a sub-agent of this ship or scout running: kiro-cli
+# 3.10.0 lists it in the payload's running_jobs with kind "subagent". A second
+# mate's turn end stays ordinary, because its parent reads a busy mate as one
+# that need not drain its wakes.
+kiro_stop_awaits_subagent() {
+  printf '%s' "$PAYLOAD" | jq -e 'any(.running_jobs[]?; .kind == "subagent")' >/dev/null 2>&1 || return 1
+  # shellcheck source=bin/fm-meta-lib.sh
+  . "$SCRIPT_DIR/fm-meta-lib.sh" || return 1
+  [ "$(fm_meta_get "$KIRO_TASK_STATE/$KIRO_TASK_ID.meta" kind)" != secondmate ]
+}
+
 # The in-turn steering delivery described in the header.
 kiro_steer_inject() {
   local tool inbox f n pending='' out='' body key
   [ "$KIRO_TASK_BOUND" = 1 ] && [ -n "$KIRO_STEER_INJECT" ] && [ -f "$KIRO_STEER_INJECT" ] || return 0
   tool=$(payload_field tool_name)
   inbox=$KIRO_TASK_STATE/$KIRO_TASK_ID.inbox
-  if [ -n "$KIRO_SUBAGENTS" ] && [ -d "$KIRO_SUBAGENTS" ] \
-    && [ -n "$(find "$KIRO_SUBAGENTS" -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null)" ]; then
-    return 0
-  fi
+  ! kiro_subagent_in_flight || return 0
   for f in "$inbox"/*.msg; do
     [ -f "$f" ] || continue
     [ -f "$inbox/.delivered/${f##*/}" ] && continue
@@ -655,7 +694,10 @@ case "$EVENT_KIND" in
     ;;
   stop)
     [ "$KIRO_SUBAGENT" = 0 ] || exit 0
-    if [ "$KIRO_TASK_BOUND" = 1 ]; then
+    if [ "$KIRO_TASK_BOUND" = 1 ] && kiro_stop_awaits_subagent; then
+      kiro_busy_progress
+      kiro_prune_request_records
+    elif [ "$KIRO_TASK_BOUND" = 1 ]; then
       touch "$KIRO_TASK_TURNEND" 2>/dev/null || true
       kiro_busy_apply idle stop
       kiro_prune_request_records
