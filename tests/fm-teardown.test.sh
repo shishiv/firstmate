@@ -1154,21 +1154,19 @@ SH
 # Only local-only keeps the reachability rule: a PR task needs merge proof, so
 # reachability from another origin branch never lands it (the fork's #27 rule).
 test_landed_on_other_origin_branch_with_stale_refs_allows() {
-  local mode case_dir rc
-  for mode in local-only; do
-    case_dir=$(make_case "stale-refs-$mode")
-    write_meta "$case_dir" "$mode" ship
-    wt_commit_file "$case_dir" feature.txt landed
-    land_task_commits_from_other_clone "$case_dir" release
+  local mode=local-only case_dir rc
+  case_dir=$(make_case "stale-refs-$mode")
+  write_meta "$case_dir" "$mode" ship
+  wt_commit_file "$case_dir" feature.txt landed
+  land_task_commits_from_other_clone "$case_dir" release
 
-    set +e
-    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
-    rc=$?
-    set -e
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
 
-    expect_code 0 "$rc" "stale-refs-$mode: work on origin should be proven landed"
-    ! grep -q REFUSED "$case_dir/stderr" || fail "stale-refs-$mode: teardown printed a REFUSED line"
-  done
+  expect_code 0 "$rc" "stale-refs-$mode: work on origin should be proven landed"
+  ! grep -q REFUSED "$case_dir/stderr" || fail "stale-refs-$mode: teardown printed a REFUSED line"
   pass "work landed on another origin branch from another clone is proven after a refresh"
 }
 
