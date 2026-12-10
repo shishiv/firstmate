@@ -19,6 +19,9 @@
 #      parent-route state, which only the parent supervises.
 #   G) The worker tool check's report for the mate's own Kiro session lands on
 #      the home's parent channel and names the parent's remote relaunch tool.
+#   H) The credits verb's pack reaches a live nested secondmate whose home is
+#      elsewhere on the host: the records of the workers it already cleaned up
+#      and of its live worker's Kiro home.
 #
 # The Herdr endpoint is the stateful fixture in tests/remote-herdr-fixture.sh,
 # shown Kiro's idle composer so the launch gate sees a live TUI, and kiro-cli
@@ -213,6 +216,34 @@ assert_grep 'readiness could not be confirmed; preserved route' "$TMP_ROOT/spawn
   "the kiro-cli remote spawn did not pass the harness gate to the transport hop"$'\n'"$(cat "$TMP_ROOT/spawn.err")"
 [ -s "$SSH_LOG" ] || fail "the kiro-cli remote spawn never reached the remote transport hop"
 pass "D the parent-side remote spawn gate accepts kiro-cli"
+
+# --- H) credits reaches a nested secondmate's home ----------------------------
+
+NESTED_HOME="$TMP_ROOT/nested-home"
+mkdir -p "$NESTED_HOME/state/live-w.kiro-home/sessions/ws/sess_live_w" "$NESTED_HOME/data/old-w"
+printf 'nested\n' > "$NESTED_HOME/.fm-secondmate-home"
+fm_write_meta "$HOME_DIR/state/nested.meta" "kind=secondmate" "home=$NESTED_HOME"
+printf '{"timestamp":"2026-12-09T10:00:00.000Z","payload":{"type":"session_metadata","key":"creditSplit","value":{"main":2.5,"delegated":0,"auxiliary":0}}}\n' \
+  > "$NESTED_HOME/state/live-w.kiro-home/sessions/ws/sess_live_w/messages.jsonl"
+printf '{"task":"old-w","stages":[],"unstamped":[],"sessions":[{"session":"sess_old_w","samples":[[1796810000,1,0,0]]}],"closed":1796810100}\n' \
+  > "$NESTED_HOME/data/old-w/kiro-credits.json"
+ctl credits "$ID" > "$TMP_ROOT/credits.pack" 2> "$TMP_ROOT/credits.err"
+expect_code 0 "$?" "the credits verb failed"$'\n'"$(cat "$TMP_ROOT/credits.err")"
+mkdir -p "$TMP_ROOT/credits-unpacked"
+PATH="$FAKEBIN:$BASE_PATH" "$ROOT/bin/fm-kiro-credits.sh" unpack "$TMP_ROOT/credits-unpacked" < "$TMP_ROOT/credits.pack" \
+  > "$TMP_ROOT/unpack.out" 2>&1 || fail "the credits pack did not unpack"$'\n'"$(cat "$TMP_ROOT/unpack.out")"
+NESTED_PACK="$TMP_ROOT/credits-unpacked/$ID/children/nested/children"
+cmp -s "$NESTED_HOME/data/old-w/kiro-credits.json" "$NESTED_PACK/old-w/kiro-credits.json" \
+  || fail "the pack lost the record of a worker the nested secondmate already cleaned up"
+assert_equals sess_live_w "$(jq -r '.sessions[0].session' "$NESTED_PACK/live-w/kiro-credits.json" 2>/dev/null)" \
+  "the pack lost the nested secondmate's live worker's Kiro sessions"
+printf 'other\n' > "$NESTED_HOME/.fm-secondmate-home"
+ctl credits "$ID" > /dev/null 2> "$TMP_ROOT/credits-mismatch.err" \
+  && fail "the credits verb packed a nested home marked for another secondmate"
+assert_grep "nested secondmate nested's home $NESTED_HOME is not marked as its home" "$TMP_ROOT/credits-mismatch.err" \
+  "the refusal did not name the mismarked nested home"
+rm -rf -- "$HOME_DIR/state/nested.meta" "$NESTED_HOME" "$HOME_DIR/data/nested"
+pass "H the credits pack reaches a live nested secondmate's home elsewhere on the host"
 
 # --- E) host-local retirement -------------------------------------------------
 

@@ -287,7 +287,7 @@ A relaunch onto another account therefore keeps the earlier incarnation's sessio
 `fm_kiro_build_task_home` refuses a home that still holds sessions, so no new caller can rebuild one without retiring it first.
 Teardown closes the task's run in its record, so a reused task id starts a record of its own and the earlier run's moves to a numbered file.
 Retiring a secondmate, forced or not, keeps every record its home holds, its workers' and its live children's included, under the surviving parent's `data/<secondmate>/children/<child>/`, beside any status archive.
-A remote secondmate's records are copied to the parent before its remote home is retired, so only what the mate spends after that copy is lost.
+A remote secondmate's records, those in the homes of its live nested secondmates on that host included, are copied to the parent before its remote home is retired, so only what the mate spends after that copy is lost.
 The record keeps each session's running totals and the task's stamped status lines, so `bin/fm-kiro-credits.sh show <task>` splits the credits by stage when it prints, one stage per status line.
 [`tests/fm-kiro-credits.test.sh`](../tests/fm-kiro-credits.test.sh) replays a recorded kiro-cli 3.10.0 task, and the opt-in [`tests/fm-kiro-credits-live-e2e.test.sh`](../tests/fm-kiro-credits-live-e2e.test.sh) proves the record against the installed kiro-cli.
 

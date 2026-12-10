@@ -44,7 +44,10 @@
 # credits first records the Kiro homes still in the home, the mate's own in the
 # parent-route state and each live worker's in the home's state, then prints
 # every Kiro credit record in the home as bin/fm-kiro-credits.sh's pack, laid out
-# as <id>/ for the mate's own and <id>/children/ for its workers'. The parent
+# as <id>/ for the mate's own and <id>/children/ for its workers'. A live nested
+# secondmate keeps its home elsewhere on this host, so its home's records, its
+# live workers' included, follow as <id>/children/<nested>/children/, and so on
+# for each level. The parent
 # keeps them before it retires the home; a home that is already gone prints an
 # empty pack.
 #
@@ -541,23 +544,44 @@ cmd_update() {
   cmd_sync "$id"
 }
 
+# Records the live Kiro homes in <home>/state, then keeps every record in
+# <home>/data in <pack-directory>, and does the same for each nested secondmate
+# home its state names, in <pack-directory>/<child>/children.
+credits_collect_home() {  # <home> <pack-directory>
+  local home=$1 dir=$2 kiro_home child meta child_home marker
+  for kiro_home in "$home/state"/*.kiro-home; do
+    [ -d "$kiro_home" ] || continue
+    child=${kiro_home##*/}
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      "$SCRIPT_DIR/fm-kiro-credits.sh" record "${child%.kiro-home}" >/dev/null || return 1
+  done
+  mkdir -p "$dir" || return 1
+  "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$home/data" "$dir" >/dev/null || return 1
+  for meta in "$home/state"/*.meta; do
+    [ -f "$meta" ] && [ "$(fm_meta_get "$meta" kind)" = secondmate ] || continue
+    child=$(basename "$meta" .meta)
+    child_home=$(fm_meta_get "$meta" home)
+    [ -n "$child_home" ] || child_home=$(fm_meta_get "$meta" worktree)
+    [ -n "$child_home" ] && [ -d "$child_home" ] || continue
+    marker=$(cat "$child_home/.fm-secondmate-home" 2>/dev/null || true)
+    if [ -L "$child_home" ] || [ "$marker" != "$child" ]; then
+      echo "error: nested secondmate $child's home $child_home is not marked as its home" >&2
+      return 1
+    fi
+    credits_collect_home "$child_home" "$dir/$child/children" || return 1
+  done
+}
+
 cmd_credits() {
-  local id=$1 pack kiro_home child rc=0
+  local id=$1 pack rc=0
   validate_id "$id"
   validate_home "$id"
   pack=$(mktemp -d "${TMPDIR:-/tmp}/fm-remote-credits.XXXXXX") || die "cannot create a temporary directory"
   (
     FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA" \
       "$SCRIPT_DIR/fm-kiro-credits.sh" record "$id" >/dev/null || exit 1
-    for kiro_home in "$TARGET_HOME/state"/*.kiro-home; do
-      [ -d "$kiro_home" ] || continue
-      child=${kiro_home##*/}
-      FM_STATE_OVERRIDE="$TARGET_HOME/state" FM_DATA_OVERRIDE="$TARGET_HOME/data" \
-        "$SCRIPT_DIR/fm-kiro-credits.sh" record "${child%.kiro-home}" >/dev/null || exit 1
-    done
     "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$CONTROL_DATA" "$pack" >/dev/null || exit 1
-    mkdir -p "$pack/$id/children" || exit 1
-    "$SCRIPT_DIR/fm-kiro-credits.sh" keep "$TARGET_HOME/data" "$pack/$id/children" >/dev/null || exit 1
+    credits_collect_home "$TARGET_HOME" "$pack/$id/children" || exit 1
     "$SCRIPT_DIR/fm-kiro-credits.sh" pack "$pack" || exit 1
   ) || rc=$?
   rm -rf -- "$pack"
