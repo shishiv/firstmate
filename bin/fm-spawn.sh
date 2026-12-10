@@ -1137,6 +1137,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-remote-readiness-lib.sh"
 # shellcheck source=bin/fm-remote-herdr-identity-lib.sh
 . "$SCRIPT_DIR/fm-remote-herdr-identity-lib.sh"
+# shellcheck source=bin/fm-remote-harness-lib.sh
+. "$SCRIPT_DIR/fm-remote-harness-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-project-capacity-lib.sh
@@ -1583,15 +1585,12 @@ spawn_remote_secondmate() {
   else
     harness=$("$FM_ROOT/bin/fm-harness.sh" secondmate "$id")
   fi
-  case "$harness" in
-  claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | omp | kiro-cli) ;;
-  *)
+  if ! fm_remote_secondmate_harness_verified "$harness"; then
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
     echo "error: remote secondmate spawn requires a verified harness adapter, not a raw launch command: $harness" >&2
     return 1
-    ;;
-  esac
+  fi
   account_config=$(fm_worker_account_config "$harness" "$CONFIG" "$id") || {
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true

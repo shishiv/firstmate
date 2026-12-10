@@ -93,6 +93,8 @@ fi
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 # shellcheck source=bin/fm-remote-herdr-identity-lib.sh
 . "$SCRIPT_DIR/fm-remote-herdr-identity-lib.sh"
+# shellcheck source=bin/fm-remote-harness-lib.sh
+. "$SCRIPT_DIR/fm-remote-harness-lib.sh"
 
 # The Herdr session this code root's remote mates live in, resolved by the same
 # owner the readiness doctor prepares the service under.
@@ -249,10 +251,7 @@ cmd_launch() {
 
   validate_id "$id"
   validate_home "$id"
-  case "$harness" in
-    claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|omp|kiro-cli) ;;
-    *) die "unverified remote secondmate harness: $harness" ;;
-  esac
+  fm_remote_secondmate_harness_verified "$harness" || die "unverified remote secondmate harness: $harness"
   case "$effort" in -|low|medium|high|xhigh|max|ultra) ;; *) die "invalid remote secondmate effort: $effort" ;; esac
   if [ "$effort" = ultra ]; then
     "$SCRIPT_DIR/fm-harness.sh" validate-native-effort "$harness" "$model" "$effort" || return 1
@@ -301,10 +300,13 @@ cmd_launch() {
   [ "$model" = - ] || ARGS+=(--model "$model")
   [ "$effort" = - ] || ARGS+=(--effort "$effort")
   [ -z "$traceparent" ] || ARGS+=(--traceparent "$traceparent")
+  # No watcher ever runs over the parent-route state: the parent supervises
+  # this mate. The spawn's watcher guard would read that state as supervision
+  # being down and print its alarm on every launch, so it is skipped here.
   launch_env=(FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT"
     FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA"
     FM_CONFIG_OVERRIDE="$TARGET_HOME/config" FM_SKIP_SECONDMATE_INHERIT=1
-    FM_SKIP_SECONDMATE_SYNC=1)
+    FM_SKIP_SECONDMATE_SYNC=1 FM_SPAWN_NO_GUARD=1)
   if [ "$selected_backend" = herdr ]; then
     remote_herdr_session_resolve || die "no SHA-256 tool resolves to name the Herdr session for code root $FM_ROOT"
     launch_env=("HERDR_SESSION=$REMOTE_HERDR_SESSION" "${launch_env[@]}")
@@ -340,10 +342,7 @@ cmd_relaunch() {
 
   validate_id "$id"
   validate_home "$id"
-  case "$harness" in
-    claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|omp|kiro-cli) ;;
-    *) die "unverified remote secondmate harness: $harness" ;;
-  esac
+  fm_remote_secondmate_harness_verified "$harness" || die "unverified remote secondmate harness: $harness"
   case "$effort" in -|default|low|medium|high|xhigh|max|ultra) ;; *) die "invalid remote secondmate effort: $effort" ;; esac
   case "$model" in *[[:space:]]*) die "invalid remote secondmate model: $model" ;; esac
   if [ "$effort" = ultra ]; then
@@ -356,11 +355,12 @@ cmd_relaunch() {
   # The same launch-boundary facts cmd_launch establishes: the endpoint lives
   # in its backend's dedicated session placement, and the parent already owns
   # both convergence legs, so the host-local spawn must not re-sync or
-  # re-inherit against this host's own Firstmate copy.
+  # re-inherit against this host's own Firstmate copy, nor run the watcher
+  # guard over a state no watcher supervises.
   relaunch_env=(FM_HOME="$FM_ROOT" FM_ROOT_OVERRIDE="$FM_ROOT"
     FM_STATE_OVERRIDE="$CONTROL_STATE" FM_DATA_OVERRIDE="$CONTROL_DATA"
     FM_CONFIG_OVERRIDE="$TARGET_HOME/config" FM_SKIP_SECONDMATE_INHERIT=1
-    FM_SKIP_SECONDMATE_SYNC=1)
+    FM_SKIP_SECONDMATE_SYNC=1 FM_SPAWN_NO_GUARD=1)
   [ "$REMOTE_ENDPOINT_BACKEND" != herdr ] || relaunch_env=("HERDR_SESSION=$REMOTE_HERDR_SESSION" "${relaunch_env[@]}")
   env "${relaunch_env[@]}" "$SCRIPT_DIR/fm-control.sh" "${control_args[@]}"
   # A parent tracking this route needs the identity the relaunch actually

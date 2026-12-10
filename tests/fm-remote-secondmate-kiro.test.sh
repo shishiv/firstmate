@@ -15,6 +15,10 @@
 #   D) bin/fm-spawn.sh's parent-side remote secondmate gate accepts kiro-cli and
 #      proceeds to the remote transport hop.
 #   E) Host-local retirement removes the mate's home, Kiro files included.
+#   F) A host-local relaunch that completes prints no watcher alarm for the
+#      parent-route state, which only the parent supervises.
+#   G) The worker tool check's report for the mate's own Kiro session lands on
+#      the home's parent channel and names the parent's remote relaunch tool.
 #
 # The Herdr endpoint is the stateful fixture in tests/remote-herdr-fixture.sh,
 # shown Kiro's idle composer so the launch gate sees a live TUI, and kiro-cli
@@ -143,6 +147,53 @@ assert_grep 'refusing to relaunch without a checkout whose unlanded work can be 
   "$TMP_ROOT/relaunch.out" "a kiro-cli relaunch did not reach the control plane's own pre-stop checkpoint"$'\n'"$(cat "$TMP_ROOT/relaunch.out")"
 cp "$TMP_ROOT/meta-before-relaunch" "$META"
 pass "C host-local relaunch accepts kiro-cli and reaches the control plane"
+
+# --- F) the parent-route state raises no watcher alarm ------------------------
+
+# No watcher ever supervises the parent-route state, so a relaunch that
+# completes there must not report supervision as down. ctl_guarded keeps the
+# spawn's watcher guard enabled.
+ctl_guarded() {
+  PATH="$FAKEBIN:$BASE_PATH" TMUX='' FM_GATE_REFUSE_BYPASS=1 \
+    HOME="$ACCOUNT_HOME" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
+    FM_KIRO_READY_POLLS=6 FM_KIRO_POLL_INTERVAL=0 \
+    "$ROOT/bin/fm-remote-secondmate-control.sh" "$@"
+}
+# The fake agent cannot be stopped, so it has already exited here: the pane
+# reports no agent and relaunch starts a fresh one in its place.
+jq '.typed = {} | .working = {}' "$TMP_ROOT/herdr.state" > "$TMP_ROOT/herdr.state.tmp" \
+  && mv "$TMP_ROOT/herdr.state.tmp" "$TMP_ROOT/herdr.state"
+ctl_guarded relaunch "$ID" kiro-cli - - > "$TMP_ROOT/relaunch-ok.out" 2>&1
+expect_code 0 "$?" "a host-local kiro-cli relaunch failed"$'\n'"$(cat "$TMP_ROOT/relaunch-ok.out")"
+assert_grep 'harness=kiro-cli' "$TMP_ROOT/relaunch-ok.out" "the relaunch did not print the confirmed route"
+assert_no_grep 'WATCHER DOWN' "$TMP_ROOT/relaunch-ok.out" \
+  "a remote relaunch reported the unsupervised parent-route state as a watcher outage"$'\n'"$(cat "$TMP_ROOT/relaunch-ok.out")"
+pass "F a host-local relaunch prints no watcher alarm for the parent-route state"
+
+# --- G) a stopped Kiro session reaches the parent channel ---------------------
+
+# The worker tool check stops a session Firstmate's launch did not start and
+# reports it once. For the mate's own agent that report must land on the
+# home's parent channel, which the parent mirrors, and name the parent's
+# remote relaunch tool.
+printf 'schema=fm-secondmate-parent.v1\nroute=remote\nparent_host=parent-host\n' > "$HOME_DIR/.fm-secondmate-parent"
+KIRO_HOME_DIR="$HOME_DIR/state/parent-route/$ID.kiro-home"
+assert_present "$KIRO_HOME_DIR/.fm-kiro-required-tools" "the mate's KIRO_HOME lists no required tools"
+printf '{"session_id":"sess_remote","hook_event_name":"PreToolUse","cwd":"%s","tool_name":"execute_bash","tool_input":{"command":"true"}}\n' "$HOME_DIR" \
+  | (cd "$HOME_DIR" && env PATH="$FAKEBIN:$BASE_PATH" HOME="$ACCOUNT_HOME" FM_HOME="$HOME_DIR" \
+      FM_STATE_OVERRIDE="$HOME_DIR/state/parent-route" KIRO_HOME="$KIRO_HOME_DIR" KIRO_WORKSPACE_ROOT="$HOME_DIR" \
+      FM_KIRO_TASK_ID="$ID" FM_KIRO_STATE="$HOME_DIR/state/parent-route" \
+      bash "$ROOT/bin/fm-kiro-turnend-hook.sh") > "$TMP_ROOT/hook.out" 2>&1
+expect_code 2 "$?" "the tool check did not stop an unchecked mate session"$'\n'"$(cat "$TMP_ROOT/hook.out")"
+grep -Eq '^blocked \[at=[0-9]+\]: kiro worker session sess_remote stopped: ' "$HOME_DIR/state/parent-replies.status" \
+  || fail "the stopped mate session was not reported on the parent channel"$'\n'"$(cat "$HOME_DIR/state/parent-replies.status" 2>&1)"
+assert_grep "relaunch it with bin/fm-remote-secondmate-relaunch.sh $ID kiro-cli " "$HOME_DIR/state/parent-replies.status" \
+  "the report did not name the parent's remote relaunch tool"
+[ ! -e "$HOME_DIR/state/parent-route/$ID.status" ] \
+  || assert_no_grep 'kiro worker session' "$HOME_DIR/state/parent-route/$ID.status" \
+    "the report went to the parent-route state, which nobody reads"
+rm -f "$HOME_DIR/.fm-secondmate-parent" "$HOME_DIR/state/parent-replies.status"
+pass "G a stopped remote Kiro mate session is reported on the parent channel"
 
 # --- D) parent-side remote spawn ----------------------------------------------
 

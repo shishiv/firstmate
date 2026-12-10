@@ -26,7 +26,8 @@
 # the remote pane received. Creating <send-fail-flag> makes every pane write
 # fail, which is how a test simulates an endpoint that cannot be reached.
 # Writing <state-file>.screen makes every pane read print that file, which is
-# how a test shows a launch gate the screen its agent would render.
+# how a test shows a launch gate the screen its agent would render. A pane's
+# foreground cwd is the directory its tab or workspace was created in.
 
 install_remote_herdr_fixture() { # <remote-root> <state> <log> <send-fail> <socket>
   local remote_root=$1 state=$2 log=$3 send_fail=$4 socket=$5 script="$1/bin/herdr"
@@ -85,7 +86,10 @@ case "${1:-} ${2:-}" in
     if [ "$(jq_state -r --arg p "$pane" '[.tabs[]|select(.pane_id==$p)]|length')" = 0 ]; then
       printf '{"error":{"code":"pane_not_found","message":"%s"}}\n' "$pane"
     else
-      printf '{"result":{"pane":{"pane_id":"%s"}}}\n' "$pane"
+      jq_state -c --arg p "$pane" \
+        '(.tabs[]|select(.pane_id==$p)) as $t
+         | {result:{pane:{pane_id:$p,
+             foreground_cwd:($t.cwd // ([.workspaces[]|select(.workspace_id==$t.workspace_id)|.cwd][0]) // "")}}}'
     fi
     ;;
   "pane close")

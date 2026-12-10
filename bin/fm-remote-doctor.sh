@@ -102,12 +102,16 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(CDPATH='' cd "$SCRIPT_DIR/.." && pwd -P)}"
 . "$SCRIPT_DIR/fm-shell-quote-lib.sh"
 # shellcheck source=bin/fm-remote-herdr-identity-lib.sh
 . "$SCRIPT_DIR/fm-remote-herdr-identity-lib.sh"
+# shellcheck source=bin/fm-remote-harness-lib.sh
+. "$SCRIPT_DIR/fm-remote-harness-lib.sh"
 # The shared remote toolchain plus the selected backend's CLI; the backend slot
 # is filled once the backend is resolved below, keeping the probe's six-fact
 # shape (five tools plus the at-least-one harness) for explicit and resolved
 # selections alike.
 REQUIRED_TOOLS=()
-HARNESS_TOOLS=(claude codex opencode pi pi-signed grok kimi omp kiro-cli)
+HARNESS_TOOLS=()
+while IFS= read -r harness_tool; do HARNESS_TOOLS+=("$harness_tool"); done < <(fm_remote_secondmate_harness_executables)
+unset harness_tool
 OPTIONAL_TOOLS=(tmux no-mistakes gh)
 # The server API revision Firstmate's rex adapter is verified against
 # (bin/backends/rex.sh's FM_BACKEND_REX_MIN_API).

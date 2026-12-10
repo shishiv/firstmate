@@ -489,7 +489,7 @@ kiro_worker_tools_refuse() {  # <reason>
   if ! kiro_worker_reported "$failed"; then
     version=$(kiro-cli --version 2>/dev/null | head -1)
     kiro_worker_report_once "$failed" \
-      "$1 (${version:-kiro-cli version unknown}); relaunch it with bin/fm-control.sh $KIRO_TASK_ID relaunch"
+      "$1 (${version:-kiro-cli version unknown}); relaunch it with $(kiro_worker_relaunch_command)"
   fi
   printf 'Firstmate stopped this worker before its tool ran: %s. Do not continue the task or try other tools; end your turn now. Firstmate has been told.\n' "$1" >&2
   exit 2
@@ -501,11 +501,49 @@ kiro_worker_reported() {  # <record>
   [ -f "$1" ] && grep -qxF -- "${HOOK_SESSION_ID:-unknown}" "$1" 2>/dev/null
 }
 
+# A remote second mate's own agent runs on its host under the home's private
+# state/parent-route endpoint state (bin/fm-remote-secondmate-control.sh),
+# which no supervisor reads: its status belongs on the home's parent channel,
+# which the parent mirrors. Sets KIRO_REMOTE_MATE_HOME to that home and
+# succeeds only for such a session; every other session reports into its
+# task's ordinary status file.
+KIRO_REMOTE_MATE_HOME=
+kiro_remote_mate_home() {
+  local home=${KIRO_TASK_STATE%/state/parent-route}
+  KIRO_REMOTE_MATE_HOME=
+  [ "$home" != "$KIRO_TASK_STATE" ] && [ -n "$home" ] || return 1
+  # shellcheck source=bin/fm-parent-channel-lib.sh
+  . "$SCRIPT_DIR/fm-parent-channel-lib.sh" 2>/dev/null || return 1
+  [ "$(fm_parent_channel_home_id "$home" 2>/dev/null)" = "$KIRO_TASK_ID" ] || return 1
+  fm_parent_channel_outbound_status "$home" "$home/state" >/dev/null || return 1
+  KIRO_REMOTE_MATE_HOME=$home
+}
+
+# The command firstmate runs to start a fresh session: a remote second mate is
+# relaunched from its parent, which also republishes the parent's own record.
+kiro_worker_relaunch_command() {
+  local meta=$KIRO_TASK_STATE/$KIRO_TASK_ID.meta model effort
+  if kiro_remote_mate_home; then
+    # shellcheck source=bin/fm-meta-lib.sh
+    . "$SCRIPT_DIR/fm-meta-lib.sh" 2>/dev/null || true
+    model=$(fm_meta_get "$meta" model 2>/dev/null)
+    effort=$(fm_meta_get "$meta" effort 2>/dev/null)
+    printf 'bin/fm-remote-secondmate-relaunch.sh %s kiro-cli %s %s' "$KIRO_TASK_ID" "${model:-default}" "${effort:-default}"
+    return 0
+  fi
+  printf 'bin/fm-control.sh %s relaunch' "$KIRO_TASK_ID"
+}
+
 kiro_worker_report_once() {  # <record> <why>
+  local line
   ! kiro_worker_reported "$1" || return 0
   printf '%s\n' "${HOOK_SESSION_ID:-unknown}" >> "$1" 2>/dev/null || true
-  printf 'blocked [at=%s]: kiro worker session %s stopped: %s\n' "$(date +%s)" "${HOOK_SESSION_ID:-unknown}" "$2" \
-    >> "$KIRO_TASK_STATE/$KIRO_TASK_ID.status" 2>/dev/null || true
+  line=$(printf 'blocked [at=%s]: kiro worker session %s stopped: %s' "$(date +%s)" "${HOOK_SESSION_ID:-unknown}" "$2")
+  if kiro_remote_mate_home; then
+    fm_parent_channel_report "$KIRO_REMOTE_MATE_HOME" "$KIRO_REMOTE_MATE_HOME/state" "$line" >/dev/null 2>&1 || true
+    return 0
+  fi
+  printf '%s\n' "$line" >> "$KIRO_TASK_STATE/$KIRO_TASK_ID.status" 2>/dev/null || true
 }
 
 # The worker tool check described in the header. A sub-agent session takes its
