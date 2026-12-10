@@ -42,6 +42,7 @@ Only the operator may opt the primary home in; follow the [Firstmate role schema
 ### One-task contribution consent (bounded)
 
 When the captain explicitly approves one specific upstream contribution, record it on that task only: `--upstream-consent <host>/<owner>/<repo>` on `bin/fm-brief.sh`, `bin/fm-spawn.sh`, and `bin/fm-promote.sh`.
+For every ship task whose project is this firstmate repository, also pass the project directory to the brief as `--project`; `bin/fm-spawn.sh` refuses a publishing contract this home's role does not authorize.
 Consent renders as an `upstream-consent=` token on the brief's `Delivery contract:` line, is recorded in `state/<id>.meta`, and a relaunch reuses the recorded value.
 It changes the home's persistent role in no way; the next task is gated fresh.
 The captain's approval must be a current explicit instruction naming the contribution - never an inference from the task resembling maintainer work.
