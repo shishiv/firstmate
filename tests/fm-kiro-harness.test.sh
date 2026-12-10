@@ -1285,6 +1285,59 @@ SH
   pass "fm-kiro-primary: the persistent home links user skills and drops a stale link"
 }
 
+# The primary's KIRO_HOME persists across launches, so it needs the user's agents
+# linked on every launch and a link to a removed agent dropped.
+test_kiro_primary_home_links_user_agents_and_drops_stale_links() {
+  local dir fakebin ph ua before
+  dir="$TMP_ROOT/primary-agents"; fakebin=$(fm_fakebin "$dir/fake")
+  ua="$dir/login/.kiro/agents"
+  mkdir -p "$dir/home/state" "$ua/team"
+  cat > "$fakebin/kiro-cli" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then printf 'kiro-cli 3.10.0\n'; fi
+SH
+  chmod +x "$fakebin/kiro-cli"
+  printf -- '---\nname: pstack-opus\n---\nopus seat\n' > "$ua/pstack-opus.md"
+  printf -- '---\nname: old-seat\n---\nold seat\n' > "$ua/old-seat.md"
+  printf -- '---\nname: reviewer\n---\nteam reviewer\n' > "$ua/team/reviewer.md"
+  printf '{"name":"user-copy"}\n' > "$ua/firstmate-kiro-v2.json"
+  : > "$ua/.kirocrew.lock"
+  before=$(kiro_tree_snapshot "$ua")
+  ph="$dir/home/state/.kiro-primary-home"
+  HOME="$dir/login" PATH="$fakebin:$BASE_PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$dir/home" \
+    "$ROOT/bin/fm-kiro-primary.sh" --v2 >/dev/null 2>&1 || fail "the V2 primary launcher failed with user agents"
+  assert_equals "$(cat "$ua/pstack-opus.md")" "$(cat "$ph/agents/pstack-opus.md" 2>&1)" \
+    "the primary home must expose a user seat under its own name"
+  assert_equals "$(cat "$ua/team/reviewer.md")" "$(cat "$ph/agents/team/reviewer.md" 2>&1)" \
+    "an agent in a user subfolder must keep its path under the primary agents folder"
+  [ -f "$ph/agents/firstmate-kiro-v2.json" ] && [ ! -L "$ph/agents/firstmate-kiro-v2.json" ] \
+    || fail "Firstmate's own V2 agent must win over a user entry of the same name"
+  assert_contains "$(cat "$ph/agents/firstmate-kiro-v2.json")" "Firstmate-owned" \
+    "the primary's V2 agent must be Firstmate's, not the user's copy"
+  assert_absent "$ph/agents/.kirocrew.lock" "a hidden user entry must not be exposed in the primary home"
+  assert_equals "$before" "$(kiro_tree_snapshot "$ua")" "a V2 primary launch must leave the user's agents folder untouched"
+  printf '{"name":"made-in-kiro"}\n' > "$ph/agents/made-in-kiro.json"
+
+  rm -f "$ua/old-seat.md"
+  before=$(kiro_tree_snapshot "$ua")
+  HOME="$dir/login" PATH="$fakebin:$BASE_PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$dir/home" \
+    "$ROOT/bin/fm-kiro-primary.sh" >/dev/null 2>&1 || fail "the V3 primary relaunch failed"
+  [ ! -e "$ph/agents/old-seat.md" ] && [ ! -L "$ph/agents/old-seat.md" ] \
+    || fail "a relaunch must drop the link to a user agent since removed"
+  assert_present "$ph/agents/pstack-opus.md" "a relaunch must keep a user seat that still exists"
+  assert_present "$ph/agents/made-in-kiro.json" "a relaunch must keep an agent written inside the primary home"
+  assert_equals "$before" "$(kiro_tree_snapshot "$ua")" "a primary launch must leave the user's agents folder untouched"
+
+  rm -rf "$ua"
+  HOME="$dir/login" PATH="$fakebin:$BASE_PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$dir/home" \
+    "$ROOT/bin/fm-kiro-primary.sh" >/dev/null 2>&1 || fail "the primary relaunch without user agents failed"
+  [ -z "$(find "$ph/agents" -maxdepth 1 -type l)" ] \
+    || fail "a relaunch must drop every user agent link once the user folder is gone: $(find "$ph/agents" -maxdepth 1 -type l)"
+  assert_present "$ph/agents/firstmate-kiro-v2.json" "Firstmate's own agent must survive the cleanup"
+  assert_present "$ph/agents/made-in-kiro.json" "an agent written inside the primary home must survive the cleanup"
+  pass "fm-kiro-primary: the persistent home links the user's agents on every launch and drops stale links"
+}
+
 test_kiro_workspace_hash_matches_the_measured_store() {
   local h
   . "$ROOT/bin/fm-kiro-lib.sh"
@@ -2754,6 +2807,7 @@ test_kiro_workspace_hash_matches_the_measured_store
 test_kiro_user_skills_are_linked_into_the_task_home
 test_kiro_user_agents_are_linked_into_the_task_home
 test_kiro_primary_home_links_user_skills_and_drops_a_stale_link
+test_kiro_primary_home_links_user_agents_and_drops_stale_links
 test_kiro_trust_decoy_does_not_block_the_launch
 test_kiro_predicates_require_the_complete_signals
 test_kiro_launch_gate_refuses_a_dead_pane
