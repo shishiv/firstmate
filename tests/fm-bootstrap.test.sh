@@ -1877,6 +1877,7 @@ SH
   done
   [ ! -s "$case_dir/security.log" ] || fail "bootstrap must never run the credential tool, got: $(cat "$case_dir/security.log")"
   rm -f "$cred"
+  printf '%s\n' '{"rules":[{"when":"kiro work","use":{"harness":"kiro-cli","model":"claude-sonnet-5","effort":"high","provider":"kiro"}}]}' > "$case_dir/home/config/crew-dispatch.json"
   : > "$case_dir/child-env.log"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     TYPESAFE_API_KEY=test-key FM_TEST_CHILD_ENV_LOG="$case_dir/child-env.log" \
