@@ -15,8 +15,9 @@
 #   exit unless --keep is given.
 # Touches only: the lab home, a private hc core (own HC_SESSION and XDG dirs),
 # a private tmux server (the lab home's TMUX_TMPDIR), the lab workers' own
-# systemd user scopes, and a named Herdr lab session that guards the default
-# session as a tripwire.
+# systemd user scopes, and a fleet-state tripwire for the default Herdr
+# session (bin/fm-herdr-lab.sh prepare). It starts, stops, and deletes no
+# Herdr session.
 set -u
 
 WT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd -P)"
@@ -107,9 +108,9 @@ trap 'rc=$?; cleanup; [ "$rc" -ne 0 ] || [ "$FAILS" -eq 0 ] || rc=1; exit $rc' E
 step "doctor"
 "$LAB_HOME_HELPER" create "$LAB" >/dev/null || exit 2
 HERDR_LAB_SESSION=$(herdr_helper name fm-verify)
-herdr_helper provision "$HERDR_LAB_SESSION" >/dev/null || { HERDR_LAB_SESSION=; exit 2; }
+herdr_helper prepare "$HERDR_LAB_SESSION" >/dev/null || { HERDR_LAB_SESSION=; exit 2; }
 echo "worktree $WT @ $(git -C "$WT" rev-parse --short HEAD)"
-echo "hc $(hc --version) private session $HC_SESSION_NAME, lab home $LAB, herdr lab $HERDR_LAB_SESSION"
+echo "hc $(hc --version) private session $HC_SESSION_NAME, lab home $LAB, herdr tripwire $HERDR_LAB_SESSION"
 if hc server status --json >/dev/null 2>&1; then check ok "private hc core started"; else check bad "private hc core started"; fi
 
 cat > "$R/agents/claude/claude" <<SH

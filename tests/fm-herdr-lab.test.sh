@@ -327,6 +327,28 @@ test_changed_default_trips_after_teardown() {
   pass "fm-herdr-lab: changed default fleet state is a hard failure"
 }
 
+test_prepare_and_teardown_only_read_sessions() {
+  local name="fm-lab-prepare-only-$$" status=0
+  : > "$FAKE_LOG"
+  run_with_fake fm_herdr_lab_prepare "$name" || fail "prepare failed"
+  assert_present "$TRIPWIRES/$name.fleet-state.json" "prepare did not record the fleet-state tripwire"
+  run_with_fake fm_herdr_lab_teardown "$name" || fail "teardown of a never-started lab failed"
+  assert_absent "$TRIPWIRES/$name.fleet-state.json" "teardown of a never-started lab left its tripwire behind"
+  [ ! -e "$FAKE_STATE/$name" ] || fail "prepare or teardown created a lab session"
+  while IFS= read -r line; do
+    [ "$line" = "session list --json --session $name" ] || fail "prepare or teardown made a non-read Herdr call: $line"
+  done < "$FAKE_LOG"
+  [ -s "$FAKE_LOG" ] || fail "prepare and teardown never read the session list"
+
+  run_with_fake fm_herdr_lab_prepare "$name" || fail "second prepare failed"
+  printf '%s\n' '/changed/default.sock' > "$FAKE_STATE/default-socket"
+  run_with_fake fm_herdr_lab_teardown "$name" >/dev/null 2>&1 || status=$?
+  expect_code 1 "$status" "a changed default fleet state must fail teardown of a never-started lab"
+  printf '%s\n' '/home/test/.config/herdr/herdr.sock' > "$FAKE_STATE/default-socket"
+  rm -f "$TRIPWIRES/$name.fleet-state.json"
+  pass "fm-herdr-lab: prepare plus teardown guards the fleet session without starting a lab"
+}
+
 test_default_fleet_session_is_recorded() {
   local name="fm-lab-default-fleet-$$"
   : > "$FAKE_LOG"
@@ -746,6 +768,7 @@ test_provision_run_and_guarded_teardown
 test_run_scopes_session_before_double_dash
 test_missing_tripwire_blocks_destruction
 test_changed_default_trips_after_teardown
+test_prepare_and_teardown_only_read_sessions
 test_default_fleet_session_is_recorded
 test_custom_fleet_session_tripwire
 test_refuses_unsafe_fleet_session_names

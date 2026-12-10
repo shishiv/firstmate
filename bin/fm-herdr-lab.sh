@@ -40,6 +40,9 @@
 # destructive call.
 # Provision records the running fleet session as a fleet-state tripwire and
 # teardown requires that record to be identical afterward.
+# Prepare records the same tripwire without starting the lab session, and
+# teardown of a session that was never started only lists sessions and checks
+# that tripwire, so prepare plus teardown is a read-only fleet guard.
 # The fleet session is "default" unless FM_HERDR_LAB_FLEET_SESSION names the
 # custom session the live fleet runs in; that name must start with an ASCII
 # letter or digit, contain only ASCII letters, digits, underscores, or dashes,

@@ -35,9 +35,9 @@ git -C <worktree> rev-parse --short HEAD
 bin/fm-test-run.sh --list --changed
 ```
 
-The default Herdr session must be `running`; the run refuses to start otherwise because `bin/fm-herdr-lab.sh` records it as a tripwire.
+The default Herdr session must be `running`; the run refuses to start otherwise because `bin/fm-herdr-lab.sh prepare` records it as a tripwire.
 `--list --changed` prints the tests the run will select without running them; a `no changed-test mapping` refusal there fails the test step too (see Drive step 9).
-The first lines of the output name the worktree sha, the hc version, the private hc session, the lab home, and the Herdr lab session, so a proof states what it ran against.
+The first lines of the output name the worktree sha, the hc version, the private hc session, the lab home, and the Herdr tripwire name, so a proof states what it ran against.
 
 ## Drive
 
@@ -70,12 +70,13 @@ Anything that depends on what a real harness renders or emits (composer state, n
 
 ## Cleanup
 
-The script's EXIT trap stops only the private core (after checking `HC_SESSION` and `XDG_STATE_HOME` are still its own), tears down the lab home's helper state, runs `bin/fm-herdr-lab.sh teardown` for its named Herdr lab session, and removes the scratch root.
+The script's EXIT trap stops only the private core (after checking `HC_SESSION` and `XDG_STATE_HOME` are still its own), tears down the lab home's helper state, runs `bin/fm-herdr-lab.sh teardown` for its tripwire, and removes the scratch root.
 A teardown that finds the default Herdr session changed fails the run.
 Evidence in `--out` survives.
 Never touch the captain's home, `firstmate-portfolio`, terminal `t1`, or the `default` hc core.
 
 ## Isolation
 
-Two runs side by side are safe: each has its own scratch root, hc session, and Herdr lab session.
-The Herdr lab contract (`bin/fm-herdr-lab.sh`, session `fm-lab-*`, never `default`) is the only Herdr call path this skill uses.
+Two runs side by side are safe: each has its own scratch root, hc session, and Herdr tripwire.
+The run starts, stops, and deletes no Herdr session: `bin/fm-herdr-lab.sh prepare` and `teardown` only read the session list, so a task brief made without `--herdr-lab` may run this proof.
+That helper (name `fm-lab-*`, never `default`) is the only Herdr call path this skill uses.
