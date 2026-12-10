@@ -95,9 +95,9 @@
 # A sub-agent runs in the background: the worker's invoke_sub_agent call gets
 # no PostToolUse, the worker's turn may end while it works, and its end starts
 # the worker's next turn as a prompt. A ship or scout Stop whose running_jobs
-# lists a job of kind "subagent" is therefore no turn end: the worker stays busy, its
-# progress is refreshed, and no turn-ended notification is written, so
-# firstmate's busy-turn bound, not an idle verdict, judges the wait. A
+# lists a job of kind "subagent" is therefore no turn end: the worker stays
+# busy, its progress is refreshed, and no turn-ended notification is written,
+# so firstmate's busy-turn bound, not an idle verdict, judges the wait. A
 # background job of any other kind, such as a shell, may never end and leaves
 # that Stop an ordinary turn end, and so does a second mate's Stop, because its
 # parent exempts a busy mate from the wake-loop stall alarm.
@@ -684,8 +684,6 @@ case "$EVENT_KIND" in
   stop)
     [ "$KIRO_SUBAGENT" = 0 ] || exit 0
     if [ "$KIRO_TASK_BOUND" = 1 ] && kiro_stop_awaits_subagent; then
-      # The turn's work goes on in a sub-agent (Sub-agent sessions, in the
-      # header): the worker stays busy and no turn end reaches firstmate.
       kiro_busy_progress
       kiro_prune_request_records
     elif [ "$KIRO_TASK_BOUND" = 1 ]; then
