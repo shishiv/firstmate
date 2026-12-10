@@ -268,6 +268,17 @@ FM_KIRO_SUBAGENT_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-sonnet-5.5 bin/fm-test-run
 ok - live: the oracle consult stopped no session and wrote no blocked line (kiro-cli 3.10.0)
 ok - live: the oracle read the token in a session of its own whose record names the ship as parentSessionId (kiro-cli 3.10.0)
 ok - kiro-cli live sub-agent sessions keep their tools and stay out of the ship's lifecycle
+ok - live: the ship's tool calls after its invoke_sub_agent call found the sub-agent's session recorded (kiro-cli 3.10.0)
+ok - live: the ship's turn end while its sub-agent ran named it in running_jobs and told firstmate nothing (kiro-cli 3.10.0)
+```
+
+The last two lines come from a probe workspace hook that the guard installs beside the ship's own, and were added on 2026-12-10 with the same kiro-cli 3.10.0.
+The ship's own tool calls after its `invoke_sub_agent` call each ran after Kiro had written the sub-agent's `session.json`, so the hook can tell a call under the ship's session id is the ship's own and deliver steering to it.
+The hook keeps a ship or scout busy on a `Stop` whose `running_jobs` lists a job of kind `subagent`, and touches no turn-ended notification until the turn the job's end starts has ended.
+Against the hook from before that change, the guard failed at that step:
+
+```text
+not ok - kiro-cli 3.10.0: firstmate was told the ship's turn ended while its sub-agent still ran
 ```
 
 Run against the hook from before the fix, the same guard failed and printed the false line from the task status:
