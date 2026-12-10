@@ -676,8 +676,115 @@ test_host_death_rings_its_queued_rows() {
   pass "doorbell owner: a host that dies is replaced, and the main rows it held are rung once"
 }
 
+# ---- Kiro turn limit -------------------------------------------------------
+
+limit_rings() { count ': Firstmate turn limit:'; }
+limit_rings_at_least() { [ "$(limit_rings)" -ge "$1" ]; }
+pending_gone() { [ ! -e "$S/.primary-turn-limit-pending" ]; }
+owner_gone() { local pid; pid=$(owner_pid); [ -z "$pid" ] || gone "$pid"; }
+
+kiro_record() {  # <session>
+  printf '%s/.kiro-primary-home/sessions/b1/%s/messages.jsonl' "$S" "$1"
+}
+
+kiro_boundary() {  # <session> <turn_start|turn_end> <turn-id> [<stop-reason>]
+  local f
+  f=$(kiro_record "$1")
+  mkdir -p "${f%/*}"
+  if [ "$2" = turn_start ]; then
+    printf '{"timestamp":"%s","payload":{"type":"turn_start","turnId":"%s"}}\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$3" >> "$f"
+  else
+    printf '{"timestamp":"%s","payload":{"type":"turn_end","stopReason":"%s","turnId":"%s"}}\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "${4:-max_turn_requests}" "$3" >> "$f"
+  fi
+}
+
+# One turn of the primary that the Stop hook reports before Kiro records its end.
+kiro_turn() {  # <session> <turn-id> [<stop-reason>]
+  kiro_boundary "$1" turn_start "$2"
+  sleep 1  # the record's timestamps have whole-second resolution
+  doorbell ensure --turn end --session "$1" >/dev/null || fail "ensure for a turn end failed"
+  sleep 0.3
+  kiro_boundary "$1" turn_end "$2" "${3:-max_turn_requests}"
+}
+
+ledger_has() {  # <turn> <outcome>
+  awk -F '\t' -v t="$1" -v o="$2" '$3 == t && $4 == o' "$S/.primary-turn-limit" 2>/dev/null | grep -q .
+}
+
+test_turn_limit_stop_is_rung_until_it_repeats_without_a_finished_turn() {
+  new_case turnlimit
+  rm -f "$S/t1.meta"
+  start_kiro
+  kiro_turn sessA turn-1
+  wait_for "the limit stop is rung" 5 limit_rings_at_least 1
+  wait_for "the check resolves" 5 pending_gone
+  ledger_has turn-1 resumed || fail "the resumed stop was not recorded: $(cat "$S/.primary-turn-limit" 2>/dev/null)"
+  wait_for "an owner started only for the check exits" 5 owner_gone
+  assert_equals "$(count '^start n=')" 0 "a check with no supervision need started a watcher cycle"
+  assert_equals "$(wake_rings)" 0 "a limit stop rang the wake doorbell"
+
+  kiro_turn sessA turn-2
+  wait_for "the second limit stop is rung" 5 limit_rings_at_least 2
+  kiro_turn sessA turn-normal end_turn
+  wait_for "the normal end resolves" 5 pending_gone
+  ledger_has turn-normal normal || fail "a normal end was not recorded: $(cat "$S/.primary-turn-limit")"
+  kiro_turn sessA turn-3
+  wait_for "a finished turn restarts the count" 5 limit_rings_at_least 3
+  kiro_turn sessA turn-4
+  wait_for "the fourth limit stop is rung" 5 limit_rings_at_least 4
+  kiro_turn sessA turn-5
+  wait_for "the third stop in a row resolves" 5 pending_gone
+  ledger_has turn-5 escalated || fail "the third stop in a row was not escalated: $(cat "$S/.primary-turn-limit")"
+  sleep 0.5
+  assert_equals "$(limit_rings)" 4 "the third limit stop in a row was rung"
+  end_case
+  pass "doorbell owner: a primary's limit stop is rung once with no supervision need, a finished turn restarts the count, and the third stop in a row is not rung"
+}
+
+test_turn_limit_check_skips_what_is_not_the_primarys_stop() {
+  local meta out
+  new_case turnlimitskip
+  rm -f "$S/t1.meta"
+  start_kiro
+  kiro_boundary sessA turn_start turn-1
+  sleep 1
+  doorbell ensure --turn end --session sessA >/dev/null
+  kiro_boundary sessA turn_start turn-2
+  wait_for "a stop already followed by a new turn resolves" 5 pending_gone
+  meta="$S/.kiro-primary-home/sessions/b1/sessSub/session.json"
+  mkdir -p "${meta%/*}"
+  printf '{"parentSessionId":"sessA"}\n' > "$meta"
+  out=$(doorbell ensure --turn end --session sessSub)
+  assert_equals "$out" "doorbell-owner: not needed" "a sub-agent's stop queued a check"
+  : > "$H/.fm-secondmate-home"
+  out=$(doorbell ensure --turn end --session sessA)
+  assert_equals "$out" "doorbell-owner: not needed" "a secondmate home queued a check its parent owns"
+  sleep 0.5
+  assert_equals "$(limit_rings)" 0 "a stop that was not the primary's own was rung"
+  end_case
+  pass "doorbell owner: a stop already followed by a new turn, a sub-agent's stop, and a secondmate home are never rung"
+}
+
+test_turn_limit_ring_waits_for_an_empty_composer() {
+  new_case turnlimitbusy
+  rm -f "$S/t1.meta"
+  start_kiro
+  screen pending
+  kiro_turn sessA turn-1
+  never_for "a limit stop was rung over typed text" 1.5 limit_rings_at_least 1
+  screen idle
+  wait_for "the limit stop is rung once the composer is empty" 5 limit_rings_at_least 1
+  end_case
+  pass "doorbell owner: a limit stop is rung only once the composer is empty"
+}
+
 test_opted_in_owner_runs_the_host_in_the_arms_place
 test_opted_out_owner_runs_the_arm_not_the_host
+test_turn_limit_stop_is_rung_until_it_repeats_without_a_finished_turn
+test_turn_limit_check_skips_what_is_not_the_primarys_stop
+test_turn_limit_ring_waits_for_an_empty_composer
 test_host_close_rings_with_an_empty_queue_and_writes_the_note
 test_host_stand_down_is_a_failed_start
 test_host_owns_rows_while_it_runs

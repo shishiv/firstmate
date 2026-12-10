@@ -702,3 +702,18 @@ fm_kiro_clone() {  # <source> <destination>
 fm_kiro_primary_home() {  # <state-dir>
   printf '%s/.kiro-primary-home' "${1%/}"
 }
+
+# The last turn boundary a Kiro session record holds, read from its newest
+# 256 KiB, as `<turn_start|turn_end>\t<turn id>\t<stop reason>\t<epoch>` (`-`
+# for a missing field), or nothing. Kiro records the turn end a few
+# milliseconds after its Stop hooks finish, with stopReason max_turn_requests
+# when the turn hit its fixed request limit (docs/verification/runtime-backends.md
+# "Kiro turn limit"). Needs jq.
+fm_kiro_last_turn_boundary() {  # <messages.jsonl>
+  tail -c 262144 "$1" 2>/dev/null | jq -Rr '
+    fromjson? | objects | (.payload // {} | objects) as $p
+    | select($p.type == "turn_start" or $p.type == "turn_end")
+    | [$p.type, ($p.turnId // "-" | tostring), ($p.stopReason // "-" | tostring),
+      ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0) | floor)]
+    | @tsv' 2>/dev/null | tail -n 1
+}

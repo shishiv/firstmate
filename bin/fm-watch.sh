@@ -379,6 +379,9 @@ WATCH_HOME_EXISTED=0
 # and wake emission (secondmate_liveness_tick below).
 # shellcheck source=/dev/null # Analyzed separately as a canonical lint root.
 . "$SCRIPT_DIR/fm-secondmate-liveness-lib.sh"
+# Kiro session-record reading for the turn-limit tick below.
+# shellcheck source=bin/fm-kiro-lib.sh
+. "$SCRIPT_DIR/fm-kiro-lib.sh"
 
 WATCH_LOCK="$STATE/.watch.lock"
 WATCH_PATH="$SCRIPT_DIR/fm-watch.sh"
@@ -564,7 +567,6 @@ FM_CONTROL_BIN=${FM_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}
 FM_SEND_BIN=${FM_SEND_BIN:-$SCRIPT_DIR/fm-send.sh}
 KIRO_TURN_LIMIT_MAX_STOPS=${FM_KIRO_TURN_LIMIT_MAX_STOPS:-}
 case "$KIRO_TURN_LIMIT_MAX_STOPS" in ''|*[!0-9]*|0) KIRO_TURN_LIMIT_MAX_STOPS=3 ;; esac
-KIRO_TURN_LIMIT_TAIL_BYTES=262144
 KIRO_TURN_LIMIT_END_WAIT_SECS=5
 KIRO_TURN_LIMIT_END_MISSING_SECS=120
 KIRO_TURN_LIMIT_SEND_TIMEOUT=60
@@ -1504,15 +1506,6 @@ kiro_stopped_session_tick() {
   [ "$failed" -eq 0 ]
 }
 
-kiro_last_turn_boundary() {  # <messages.jsonl>
-  tail -c "$KIRO_TURN_LIMIT_TAIL_BYTES" "$1" 2>/dev/null | jq -Rr '
-    fromjson? | objects | (.payload // {} | objects) as $p
-    | select($p.type == "turn_start" or $p.type == "turn_end")
-    | [$p.type, ($p.turnId // "-" | tostring), ($p.stopReason // "-" | tostring),
-      ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0) | floor)]
-    | @tsv' 2>/dev/null | tail -n 1
-}
-
 # The Stop hook fires before Kiro records the turn's end, and its payload names
 # no stop reason, so the end is read from the worker's own session record; the
 # header's `check: worker|secondmate <id> stopped at Kiro's turn limit ...`
@@ -1553,7 +1546,7 @@ kiro_turn_limit_tick() {
     btype='' turn_id='' stop='' at=0
     while [ -n "$record" ]; do
       IFS=$'\t' read -r btype turn_id stop at <<EOF
-$(kiro_last_turn_boundary "$record")
+$(fm_kiro_last_turn_boundary "$record")
 EOF
       [ "${at:-0}" -lt "$stop_at" ] && [ $(($(date +%s) - stop_at)) -lt "$KIRO_TURN_LIMIT_END_WAIT_SECS" ] || break
       sleep 1
