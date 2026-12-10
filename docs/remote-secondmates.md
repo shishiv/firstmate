@@ -702,6 +702,7 @@ It refuses while any of these holds:
 - The remote home has child work.
 - The primary has an unfinished backlog outbox.
 - A routed reply remains unresolved.
+- The Kiro credit records in the remote home cannot be copied to the primary, which keeps them in `data/<id>/` before the remote home is removed ([`bin/fm-kiro-credits.sh`](../bin/fm-kiro-credits.sh)).
 
 Herdr retirement closes only the retiring secondmate's panes or `2ndmate-<id>` workspace in its code root's remote session, never the shared session or a sibling's workspace or panes.
 Rex retirement follows the [recorded-block and empty-session cleanup contract](rex-backend.md#cleanup-and-the-absence-proof), never stopping the shared server.
