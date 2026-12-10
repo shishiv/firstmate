@@ -381,7 +381,9 @@
 # lock covers archive publication, cursor retirement, then the existing live
 # status and bookkeeping removal. A failed publication leaves live state intact.
 # Forced child retirement uses data/<id>/children/<child-id>/ (recursively),
-# outside the home being removed. Remote-home retirement with no status is a
+# outside the home being removed. Retiring a secondmate, forced or not, also
+# keeps the status archives its home already holds in that tree, whether or not
+# this home opted in. Remote-home retirement with no status is a
 # no-op. Symlinked/non-regular sources and symlinked archive directories refuse
 # cleanup rather than following them; the configured data root may be a symlink.
 # Existing archive filenames are never overwritten. Each archival prunes owned
@@ -541,12 +543,73 @@ teardown_ensure_archive_dir() {  # <relative> -> its physical directory
   printf '%s\n' "$dir"
 }
 
-# A firstmate home about to be removed hands every Kiro credit record under its
-# data/ to data/<archive-relative>/children/ (bin/fm-kiro-credits.sh keep owns
-# the placement). A home with no record creates nothing.
-teardown_keep_kiro_credits() {  # <home> <archive-relative-directory>
+teardown_archive_path_valid() {  # <relative>: one or more task ids joined by /children/
+  local rest=$1 part want=id
+  while :; do
+    part=${rest%%/*}
+    if [ "$want" = id ]; then
+      fm_task_id_path_safe "$part" || return 1
+      want=children
+    else
+      [ "$part" = children ] || return 1
+      want=id
+    fi
+    case "$rest" in */*) rest=${rest#*/} ;; *) break ;; esac
+  done
+  [ "$want" = children ]
+}
+
+# Each status archive under <home>/data/<path>/ lands in
+# data/<archive-relative>/children/<path>/ in archive order, taking the first
+# free name; one already kept byte for byte is skipped, so a retry changes
+# nothing. The copy keeps its mtime, so retention ages it from its own retirement.
+teardown_keep_status_archives() {  # <home> <archive-relative-directory>
+  local home=$1 relative=$2 list file rel name order dir dest kept n tmp
+  list=$(find "$home/data" -mindepth 2 -type f \( -name status.log -o -name 'status.[0-9]*.log' \) -print 2>/dev/null \
+    | while IFS= read -r file; do
+        rel=${file#"$home/data/"}
+        name=${rel##*/}
+        rel=${rel%/*}
+        teardown_archive_path_valid "$rel" || continue
+        order=${name#status.}; order=${order%log}; order=${order%.}
+        case "$order" in '') order=0 ;; *[!0-9]*) continue ;; *) order=$((order + 1)) ;; esac
+        printf '%s\t%s\t%s\n' "$rel" "$order" "$name"
+      done | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2n) || return 1
+  [ -n "$list" ] || return 0
+  while IFS="$(printf '\t')" read -r rel order name; do
+    file="$home/data/$rel/$name"
+    dir=$(teardown_ensure_archive_dir "$relative/children/$rel") || return 1
+    for kept in "$dir/status.log" "$dir"/status.[0-9]*.log; do
+      [ -f "$kept" ] && [ ! -L "$kept" ] && cmp -s -- "$file" "$kept" && continue 2
+    done
+    dest="$dir/status.log"
+    n=0
+    while [ -e "$dest" ] || [ -L "$dest" ]; do
+      n=$((n + 1))
+      dest="$dir/status.$n.log"
+    done
+    tmp=$(mktemp "$dir/.status-archive.XXXXXX") || return 1
+    if ! cp -p -- "$file" "$tmp" || ! mv -- "$tmp" "$dest"; then
+      rm -f -- "$tmp"
+      echo "error: could not keep status archive $file in $dest" >&2
+      return 1
+    fi
+  done <<EOF
+$list
+EOF
+}
+
+# A firstmate home about to be removed hands its task records to
+# data/<archive-relative>/children/: every Kiro credit record under its data/
+# (bin/fm-kiro-credits.sh keep owns the placement) and every status archive
+# (teardown_keep_status_archives). A home with neither creates nothing.
+teardown_keep_home_records() {  # <home> <archive-relative-directory>
   local home=$1 relative=$2 archive found
   [ -d "$home/data" ] || return 0
+  teardown_keep_status_archives "$home" "$relative" || {
+    echo "error: kept $home because the status archives under its data could not be kept in data/$relative/children" >&2
+    return 1
+  }
   found=$(find "$home/data" -mindepth 2 -type f -name 'kiro-credits.*' -print 2>/dev/null | head -n 1)
   [ -n "$found" ] || return 0
   archive=$(teardown_ensure_archive_dir "$relative/children") || return 1
@@ -3932,7 +3995,7 @@ cleanup_firstmate_home_children() {
       child_home=$(fm_meta_get "$child_meta" home)
       [ -n "$child_home" ] || child_home=$child_wt
       if [ -n "$child_home" ] && [ -d "$child_home" ]; then
-        teardown_keep_kiro_credits "$child_home" "$archive_parent/children/$child_id" || return 1
+        teardown_keep_home_records "$child_home" "$archive_parent/children/$child_id" || return 1
         cleanup_firstmate_home_children "$child_home" "$archive_parent/children/$child_id" || return $?
         remove_firstmate_home "$child_home" "child firstmate home" "$child_id" "$child_backend" || return $?
       fi
@@ -4090,7 +4153,7 @@ if [ "$KIND" = secondmate ]; then
 fi
 
 if [ "$KIND" = secondmate ]; then
-  teardown_keep_kiro_credits "$HOME_PATH" "$ID" || exit 1
+  teardown_keep_home_records "$HOME_PATH" "$ID" || exit 1
 fi
 
 if [ "$KIND" = secondmate ] && [ "$FORCE" = "--force" ]; then
