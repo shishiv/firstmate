@@ -40,7 +40,7 @@ case "$KIRO_VERSION" in
   *) fail "resolved kiro-cli is not the Kiro CLI (got '$KIRO_VERSION')" ;;
 esac
 
-LAB=$(fm_test_tmproot fm-kiro-subagent-live)
+LAB=$(fm_test_disk_tmproot fm-kiro-subagent-live) || fail "no directory on disk for the lab"
 LOGIN_HOME=${FM_KIRO_LIVE_LOGIN_HOME:-$HOME}
 TIMEOUT=${FM_KIRO_SUBAGENT_LIVE_TIMEOUT:-300}
 MODEL_ARGS=()

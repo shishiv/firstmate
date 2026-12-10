@@ -461,6 +461,28 @@ fm_test_tmproot() {
   printf '%s\n' "$root"
 }
 
+# fm_test_disk_tmproot <prefix> is fm_test_tmproot on a filesystem other than
+# tmpfs, for a fixture too big to hold in memory: a live Kiro guard's lab, into
+# whose KIRO_DATA_DIR Kiro extracts its engine of about 430 MB. Files on tmpfs
+# are charged to the memory of the scope that wrote them, so inside a
+# memory-capped scope that lab gets processes OOM-killed. A tmpfs TMPDIR moves
+# the root to FM_TEST_DISK_TMPDIR (/var/tmp by default, on disk under the FHS),
+# and when that is tmpfs or missing too the call fails asking for a TMPDIR on
+# disk. stat -f -c is GNU stat; elsewhere nothing reads as tmpfs.
+FM_TEST_DISK_TMPDIR=${FM_TEST_DISK_TMPDIR:-/var/tmp}
+
+fm_test_disk_tmproot() {
+  local base
+  for base in "$FM_TEST_TMPDIR" "$FM_TEST_DISK_TMPDIR"; do
+    [ -d "$base" ] && [ "$(stat -f -c %T "$base" 2>/dev/null)" != tmpfs ] || continue
+    TMPDIR=$base fm_test_tmproot "$@"
+    return
+  done
+  printf 'error: neither %s nor %s is on disk (tmpfs or missing); set TMPDIR to a directory on disk\n' \
+    "$FM_TEST_TMPDIR" "$FM_TEST_DISK_TMPDIR" >&2
+  return 1
+}
+
 trap fm_test_cleanup EXIT
 trap 'fm_test_cleanup; exit 130' INT
 trap 'fm_test_cleanup; exit 143' TERM
@@ -481,7 +503,7 @@ export TREEHOUSE_ROOT
 
 # fm_test_reap_orphans: best-effort sweep for fixture roots left behind by a
 # prior run that was killed hard enough to skip the traps above (e.g. a
-# SIGKILL timeout). Only removes directories carrying the .fm-test-fixture
+# SIGKILL timeout), under FM_TEST_TMPDIR and FM_TEST_DISK_TMPDIR. Only removes directories carrying the .fm-test-fixture
 # marker fm_test_tmproot writes, so it never touches unrelated fm-* tmp dirs
 # from real (non-test) firstmate commands. The marker identifies the owning
 # shell across PID reuse, so the same live owner always wins over the age
@@ -491,7 +513,7 @@ FM_TEST_ORPHAN_MAX_AGE_SECONDS=${FM_TEST_ORPHAN_MAX_AGE_SECONDS:-3600}
 fm_test_reap_orphans() {
   local marker dir mtime now owner_pid owner_identity current_identity
   now=$(date +%s)
-  for marker in "$FM_TEST_TMPDIR"/fm-*/.fm-test-fixture; do
+  for marker in "$FM_TEST_TMPDIR"/fm-*/.fm-test-fixture "$FM_TEST_DISK_TMPDIR"/fm-*/.fm-test-fixture; do
     [ -e "$marker" ] || continue
     owner_pid=$(sed -n '1p' "$marker" 2>/dev/null) || owner_pid=
     owner_identity=$(sed -n '2,$p' "$marker" 2>/dev/null) || owner_identity=
