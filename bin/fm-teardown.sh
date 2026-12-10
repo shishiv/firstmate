@@ -4559,7 +4559,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" \
   "$STATE/.secondmate-parked-$ID" \
   "$STATE/.worker-boot-relaunch-$ID" "$STATE/$ID.pr-register-refused" \
-  "$STATE/.kiro-turn-limit-$ID" \
+  "$STATE/.kiro-turn-limit-$ID" "$STATE/.kiro-auto-relaunch-$ID" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
   "$STATE/$ID.pr-register-timed-out" "$STATE/.parked-gate-wake-$ID"
 # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the

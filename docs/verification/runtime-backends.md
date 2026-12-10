@@ -391,6 +391,34 @@ ok - live: the watcher resumed the stopped turn once through the inbox without w
 ok - kiro-cli live turn-limit stop is read from the session record and resumed by the watcher
 ```
 
+### Kiro network error, 2026-12-10
+
+Verified on 2026-12-10 against kiro-cli 3.10.0 on Linux, in a lab home built as the turn-limit guard builds one, with every Kiro request going through a lab HTTPS proxy; no production home or worker was touched.
+The ship ran a chain of 4 shell steps on `claude-haiku-5.5`, and the second step cut the proxy, which dropped every open tunnel and refused new ones.
+The ship's next model request failed, and Kiro recorded the turn's end 8 seconds after it started, with this error shown for the same turn:
+
+```json
+{"type":"session_metadata","key":"displayError","value":{"message":"Your connection was interrupted. Please try again in a moment.","errorType":"ConnectionResetError"},"executionId":"<turn>"}
+{"type":"turn_end","stopReason":"error","executionId":"<turn>","turnId":"<turn>","boundarySource":"observed"}
+```
+
+No `Stop` hook ran for that turn, so the turn-end marker was never touched.
+With the proxy back, the real watcher read the quiet session record, steered the ship once through its inbox, and woke nobody; the ship acknowledged the steer, and its next turn finished the chain with `stopReason` `end_turn`.
+The Firstmate-hooked session records kept on this host from 2026-09 to 2026-12 that hold an error or turn-limit stop agree: of 2,950 turns that ended with `stopReason` `error`, 2,949 ran no `firstmate-stop` hook, while 9,966 of 10,064 `end_turn` turns did.
+Their `displayError` lines show the network errors as `ClientNetworkError` with `retryErrorType` `TRANSIENT` (`A network error occurred. Please check your connection and try again.`) and `ConnectionResetError` with no `retryErrorType`; the other error stops were `UsageLimitReachedError`, `ModelThrottleError`, `ServiceThrottleError`, `TokenExpiredError`, `ImageValidationError`, `InvalidModelError`, and `TlsCertificateError`.
+The live guard refreshes this record after a kiro-cli upgrade:
+
+```sh
+TMPDIR=<dir on disk> FM_KIRO_NETWORK_ERROR_LIVE_E2E=1 FM_KIRO_LIVE_MODEL=claude-haiku-5.5 bin/fm-test-run.sh tests/fm-kiro-network-error-live-e2e.test.sh
+```
+
+```text
+ok - live: the ship's turn ended with stopReason error and the network error {"message":"Your connection was interrupted. Please try again in a moment.","errorType":"ConnectionResetError"} (kiro-cli 3.10.0)
+ok - live: the watcher resumed the stopped turn once through the inbox without waking firstmate, and the ship's next turn finished the chain (kiro-cli 3.10.0)
+# Stop hooks that ran for the error turn: 0
+ok - kiro-cli live network-error stop is read from the session record and resumed by the watcher
+```
+
 ## Polytoken worker lifecycle
 
 Verified on 2026-10-14 with Polytoken 0.9.0 on macOS arm64 using the tmux worker path.

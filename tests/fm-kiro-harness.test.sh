@@ -2371,6 +2371,9 @@ test_kiro_teardown_removes_every_artifact() {
   # A worker spawned before ships moved to the default agent still holds one.
   printf '{}\n' > "$WT_DIR/.kiro/agents/firstmate-kiro-$id.json"
   [ -f "$WT_DIR/.kiro/hooks/fm-firstmate-$id.json" ] && [ ! -L "$WT_DIR/.kiro/hooks/fm-firstmate-$id.json" ] || fail "teardown fixture must use a regular isolated-home hook copy"
+  # The watcher's Kiro relaunch and turn-stop ledgers for this task.
+  printf '1\tsess_a\trelaunched\n' > "$HOME_DIR/state/.kiro-auto-relaunch-$id"
+  printf '1\tsess_a\tturn-a\tresumed\tx:1\t-\n' > "$HOME_DIR/state/.kiro-turn-limit-$id"
   HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
     FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
@@ -2379,6 +2382,8 @@ test_kiro_teardown_removes_every_artifact() {
     "$TEARDOWN" "$id" >/dev/null 2>&1 || fail "teardown of an idle kiro-cli task should succeed"
   assert_absent "$kh" "teardown must remove the per-task KIRO_HOME directory"
   assert_absent "$HOME_DIR/state/$id.kiro-turnend-token" "teardown must remove the state token"
+  assert_absent "$HOME_DIR/state/.kiro-auto-relaunch-$id" "teardown must remove the auto-relaunch ledger"
+  assert_absent "$HOME_DIR/state/.kiro-turn-limit-$id" "teardown must remove the turn-stop ledger"
   assert_absent "$WT_DIR/.kiro/agents/firstmate-kiro-$id.json" "teardown must remove an earlier spawn's V3 project agent"
   assert_absent "$WT_DIR/.kiro/hooks/fm-firstmate-$id.json" "teardown must remove the V3 project hook"
   assert_absent "$WT_DIR/.kiro/agents/firstmate-oracle-$id.json" "teardown must remove the oracle agent"
