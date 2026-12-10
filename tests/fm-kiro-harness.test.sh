@@ -555,6 +555,29 @@ test_kiro_worker_tool_check_stops_a_session_without_its_tools() {
   [ "$rc" -eq 2 ] || fail "a session whose request record is missing must be stopped, got exit $rc"
   assert_contains "$out" "wrote no request record" "a missing request record must be named, not passed silently"
 
+  # Kiro rewrites a request record in place, truncating it and writing it
+  # whole, so the first tool call can read it empty or cut short.
+  : > "$state/$id.status"
+  mkdir -p "$kh/requests/sess_rewrite"
+  printf '{"request":{"conversationState":' > "$kh/requests/sess_rewrite/0000-1.json"
+  (sleep 0.4; write_kiro_request sess_rewrite read_file execute_bash fs_write invoke_sub_agent) &
+  out=$(drive_kiro_tool_call sess_rewrite dump); rc=$?
+  wait
+  [ "$rc" -eq 0 ] || fail "a request record Kiro finishes rewriting during the check must pass, got exit $rc: $out"
+  [ ! -s "$state/$id.status" ] || fail "a record read mid-rewrite must not stop the worker: $(cat "$state/$id.status")"
+  mkdir -p "$kh/requests/sess_empty"
+  : > "$kh/requests/sess_empty/0000-1.json"
+  (sleep 0.4; write_kiro_request sess_empty read_file execute_bash fs_write invoke_sub_agent) &
+  drive_kiro_tool_call sess_empty dump >/dev/null; rc=$?
+  wait
+  [ "$rc" -eq 0 ] || fail "a request record read empty mid-rewrite must pass once Kiro writes it, got exit $rc"
+  mkdir -p "$kh/requests/sess_cut"
+  printf '{"request":{"conversationState":' > "$kh/requests/sess_cut/0000-1.json"
+  out=$(drive_kiro_tool_call sess_cut dump); rc=$?
+  [ "$rc" -eq 2 ] || fail "a request record that stays cut short must stop the worker, got exit $rc"
+  assert_contains "$out" "could not be read as a Kiro request" "an unreadable request record must be named"
+  assert_contains "$(cat "$state/$id.status")" "could not be read as a Kiro request" \
+    "firstmate must be told the record stayed unreadable"
   write_kiro_request sess_full read_file list_directory file_search grep_search fs_write fs_append str_replace delete_file execute_bash code web_fetch remote_web_search invoke_sub_agent
   rm -f "$state/$id.progress"
   drive_kiro_tool_call sess_full dump >/dev/null; rc=$?
