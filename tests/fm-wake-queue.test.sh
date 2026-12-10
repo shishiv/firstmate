@@ -4386,6 +4386,98 @@ test_kiro_turn_limit_reports_a_failed_resume() {
   pass "watch kiro: a failed turn-limit resume wakes firstmate and is recorded"
 }
 
+# A turn that ends on an error runs no Stop hook, so only the session record
+# shows it. These lines carry the shape Kiro 3.10.0 records for one.
+kiro_tl_append_error_turn() {  # <dir> <turn-id> <errorType> [<retryErrorType>]
+  local now retry=''
+  now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+  [ -z "${4:-}" ] || retry=",\"retryErrorType\":\"$4\""
+  sleep 1  # the watcher compares whole-second ages
+  {
+    printf '{"id":"%s-turn-start","timestamp":"%s","payload":{"type":"turn_start","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' "$2" "$now" "$2" "$2"
+    printf '{"id":"%s-error","timestamp":"%s","payload":{"type":"session_metadata","key":"displayError","value":{"message":"Kiro error text","errorType":"%s"%s},"executionId":"%s"}}\n' "$2" "$now" "$3" "$retry" "$2"
+    printf '{"id":"%s-turn-end","timestamp":"%s","payload":{"type":"turn_end","stopReason":"error","executionId":"%s","turnId":"%s","boundarySource":"observed"}}\n' "$2" "$now" "$2" "$2"
+  } >> "$(kiro_tl_record "$1")"
+}
+
+# Ages the record past the watcher's quiet bound, keeping it newer than the
+# ledger's last read.
+kiro_tl_quiet_record() {  # <dir>
+  local now
+  now=$(date +%s)
+  [ ! -e "$1/state/.kiro-turn-limit-k1" ] || touch -d "@$((now - 120))" "$1/state/.kiro-turn-limit-k1"
+  touch -d "@$((now - 60))" "$(kiro_tl_record "$1")"
+}
+
+# A resumed error stop leaves no turn end to wake anyone, so its leg ends once
+# the ledger holds <rows> rows.
+kiro_tl_rows_leg() {  # <dir> <tag> <rows>
+  local pid i=0
+  run_kiro_turn_limit_leg "$1" "$2"; pid=$LIVENESS_PID
+  while [ "$(wc -l < "$1/state/.kiro-turn-limit-k1" 2>/dev/null || echo 0)" -lt "$3" ] && [ "$i" -lt 300 ]; do
+    sleep 0.1; i=$((i + 1))
+  done
+  sleep 1
+  kill_liveness_leg "$pid"
+  drain_liveness_wakes "$1"
+  [ "$(wc -l < "$1/state/.kiro-turn-limit-k1" 2>/dev/null || echo 0)" -ge "$3" ] \
+    || fail "the watcher leg $2 never recorded the stop: $(cat "$1/watch-$2.out" "$1/watch-$2.err")"
+}
+
+test_kiro_network_error_stop_is_resumed_until_it_repeats_without_progress() {
+  local dir ledger pid
+  dir=$(make_kiro_turn_limit_case kiro-network-error)
+  ledger="$dir/state/.kiro-turn-limit-k1"
+  rm -f "$dir/state/k1.turn-ended"
+
+  kiro_tl_append_error_turn "$dir" net-1 ClientNetworkError TRANSIENT
+  kiro_tl_quiet_record "$dir"
+  kiro_tl_rows_leg "$dir" first 1
+  case "$(cat "$dir/send.log" 2>/dev/null)" in
+    "FM_HOME=$dir |k1 |"*"network error"*"continue"*) ;;
+    *) fail "a network error stop must be resumed by one fm-send steer to k1, under its home, to continue: $(cat "$dir/send.log" 2>/dev/null)" ;;
+  esac
+  awk -F '\t' -v s="$KIRO_TL_SESSION" '$2 == s && $3 == "net-1" && $4 == "resumed" && $6 == "-"' "$ledger" | grep -q . \
+    || fail "the resume must be recorded against the stopped turn: $(cat "$ledger")"
+  ! grep -q k1 "$dir/watch-first.out" || fail "a resumed network error stop must not wake firstmate: $(cat "$dir/watch-first.out")"
+
+  kiro_tl_quiet_record "$dir"
+  run_kiro_turn_limit_leg "$dir" again; pid=$LIVENESS_PID
+  sleep 4
+  kill_liveness_leg "$pid"
+  drain_liveness_wakes "$dir"
+  [ "$(kiro_tl_sends "$dir")" -eq 1 ] || fail "a watcher reading an already resumed error stop again resumed it twice: $(cat "$dir/send.log")"
+
+  kiro_tl_append_error_turn "$dir" net-2 ConnectionResetError
+  kiro_tl_quiet_record "$dir"
+  kiro_tl_rows_leg "$dir" second 2
+  [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "a dropped connection must be resumed as a network error: $(cat "$dir/send.log")"
+
+  kiro_tl_append_error_turn "$dir" net-3 ClientNetworkError TRANSIENT
+  kiro_tl_quiet_record "$dir"
+  kiro_tl_leg "$dir" third
+  grep -Fx "check: worker k1 stopped on a Kiro network error 3 times in a row with no new commit or status line; not resumed again - recover it as a stuck worker" \
+    "$dir/watch-third.out" >/dev/null || fail "a third stop without progress must escalate: $(cat "$dir/watch-third.out" "$dir/watch-third.err")"
+  [ "$(kiro_tl_sends "$dir")" -eq 2 ] || fail "an escalated stop was resumed: $(cat "$dir/send.log")"
+  pass "watch kiro: a network error stop read from a quiet session record is resumed once per turn without waking firstmate, and the third in a row without a commit or status escalates"
+}
+
+test_kiro_error_stop_other_than_network_is_not_resumed() {
+  local dir pid
+  dir=$(make_kiro_turn_limit_case kiro-usage-error)
+  rm -f "$dir/state/k1.turn-ended"
+  kiro_tl_append_error_turn "$dir" spent UsageLimitReachedError CLIENT_ERROR
+  kiro_tl_quiet_record "$dir"
+  run_kiro_turn_limit_leg "$dir" spent; pid=$LIVENESS_PID
+  sleep 4
+  kill_liveness_leg "$pid"
+  drain_liveness_wakes "$dir"
+  [ "$(kiro_tl_sends "$dir")" -eq 0 ] || fail "a usage-limit error stop was resumed: $(cat "$dir/send.log")"
+  [ -e "$dir/state/.kiro-turn-limit-k1" ] && [ ! -s "$dir/state/.kiro-turn-limit-k1" ] \
+    || fail "an error stop that is not a network error must be marked read with no ledger row"
+  pass "watch kiro: an error stop that is not a network error is read but not resumed"
+}
+
 test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn() {
   local dir ledger
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-secondmate secondmate)
@@ -4514,3 +4606,5 @@ test_kiro_turn_limit_resumes_a_stop_after_the_cycle_tick_without_a_wake
 test_kiro_turn_limit_resume_keeps_an_open_decision_open
 test_kiro_turn_limit_reports_a_failed_resume
 test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn
+test_kiro_network_error_stop_is_resumed_until_it_repeats_without_progress
+test_kiro_error_stop_other_than_network_is_not_resumed

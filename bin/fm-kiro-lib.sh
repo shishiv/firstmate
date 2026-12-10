@@ -717,3 +717,17 @@ fm_kiro_last_turn_boundary() {  # <messages.jsonl>
       ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0) | floor)]
     | @tsv' 2>/dev/null | tail -n 1
 }
+
+# Whether the session record shows a network error for this turn, read from
+# its newest 256 KiB: a turn that ends with stopReason error carries a
+# displayError, which Kiro classes TRANSIENT for a failed request to its service
+# and leaves unclassed for a dropped connection
+# (docs/verification/runtime-backends.md "Kiro network error"). Needs jq.
+fm_kiro_turn_network_error() {  # <messages.jsonl> <turn id>
+  tail -c 262144 "$1" 2>/dev/null | jq -Rre --arg t "$2" '
+    fromjson? | objects | (.payload // {} | objects)
+    | select(.type == "session_metadata" and .key == "displayError" and .executionId == $t)
+    | (.value // {} | objects)
+    | select(.retryErrorType == "TRANSIENT" or .errorType == "ClientNetworkError" or .errorType == "ConnectionResetError")
+    | "network"' >/dev/null 2>&1
+}
