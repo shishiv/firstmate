@@ -109,7 +109,7 @@ setup_case() {  # <name> -> sets D, FB, HOMEDIR
 hc_shell() {  # <script>
   FAKE_HC_DIR=$D PATH="${CASE_PATH_PREFIX:+$CASE_PATH_PREFIX:}$FB:$PATH" FM_HC_BIN=${CASE_HC_BIN:-$FB/hc} \
     FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
-    HC_SESSION=fmtest bash -c '
+    HC_SESSION=fmtest FM_HC_KEEP_TASKS=${CASE_HC_KEEP_TASKS:-0} bash -c '
       . "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"
       fm_backend_source hc || { echo "source failed" >&2; exit 90; }
       HOMETAG=$(fm_backend_hometag)
@@ -535,6 +535,15 @@ test_naming_is_best_effort_and_never_blocks_the_task() {
   pass "hc: naming is best effort: no app, or no tab in time, still starts the task"
 }
 
+test_create_task_keeps_terminal_on_opt_in() {
+  setup_case keep
+  printf '{"address":"t9"}\n' > "$D/run.json"
+  CASE_HC_KEEP_TASKS=1 hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /worktree' \
+    >/dev/null || fail "opted-in create_task must succeed"
+  assert_contains "$(grep $'\x1frun\x1f' "$D/log")" $'\x1f--keep\x1f' "an opted-in terminal must pass --keep to hc run"
+  pass "hc: create_task passes --keep on opt-in"
+}
+
 # make_platform_fakebin <dir>: a `uname` that reports FAKE_UNAME (or fails
 # when FAKE_UNAME_FAIL is set) and a `cygpath` that logs its arguments and,
 # per FAKE_CYGPATH (ok|fail|empty), prints a Windows bash path, fails, or
@@ -924,6 +933,9 @@ test_container_ensure_gates_binary_version_and_generation() {
   : > "$D/log"
   FAKE_HC_VERSION=0.1.9 expect_refused hc_shell 'fm_backend_hc_container_ensure'
   FAKE_HC_VERSION=bogus expect_refused hc_shell 'fm_backend_hc_container_ensure'
+  CASE_HC_KEEP_TASKS=1 FAKE_HC_VERSION=0.1.14 expect_refused hc_shell 'fm_backend_hc_container_ensure'
+  CASE_HC_KEEP_TASKS=1 FAKE_HC_VERSION=0.1.15 hc_shell 'fm_backend_hc_container_ensure' >/dev/null \
+    || fail "hc 0.1.15 must accept kept tasks"
   FAKE_HC_GENERATION=2 expect_refused hc_shell 'fm_backend_hc_container_ensure'
   FAKE_HC_GENERATION=1 hc_shell 'fm_backend_hc_container_ensure' >/dev/null \
     || fail "generation 1 must be accepted"
@@ -1002,6 +1014,7 @@ fm_test_run \
   test_hc_is_spawn_capable_and_its_marker_alone_never_selects_it \
   test_required_tool_check_uses_the_adapter_resolver \
   test_create_task_is_independent_labeled_and_refuses_duplicates \
+  test_create_task_keeps_terminal_on_opt_in \
   test_create_task_shell_follows_the_host_platform \
   test_create_task_refuses_an_unresolved_git_bash \
   test_worker_opens_as_a_named_tab_in_its_projects_space \

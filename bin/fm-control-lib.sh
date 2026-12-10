@@ -72,7 +72,7 @@ fm_control_verb_allowed() {  # <verb>
 # section 4's verified-adapter list; an unverified adapter is refused rather
 # than guessed at, exactly as a spawn on it would be.
 fm_control_harnesses() {
-  printf '%s\n' claude codex opencode pi pi-signed grok kimi cursor gemini muse rovo omp agy devin commandcode polytoken cortex kiro-cli kirocrew hermes
+  printf '%s\n' claude codex opencode pi pi-signed grok kimi cursor gemini muse rovo omp agy devin commandcode polytoken cortex kiro-cli kirocrew hermes abacusai
 }
 
 fm_control_harness_supported() {  # <harness>
@@ -106,6 +106,7 @@ fm_control_harness_family() {  # <recorded-harness>
     polytoken) printf 'polytoken' ;;
     cortex) printf 'cortex' ;;
     hermes) printf 'hermes' ;;
+    abacusai) printf 'abacusai' ;;
     kiro-cli) printf 'kiro-cli' ;;
     kirocrew) printf 'kirocrew' ;;
     claude*) printf 'claude' ;;
@@ -122,7 +123,7 @@ fm_control_harness_family() {  # <recorded-harness>
 }
 
 # Which task kinds an adapter is verified to run. muse, gemini, rovo, devin,
-# commandcode, polytoken, cortex, and kirocrew are crewmate/scout adapters only: none has a primary
+# commandcode, polytoken, cortex, kirocrew, and abacusai are crewmate/scout adapters only: none has a primary
 # supervision protocol, and bin/fm-spawn.sh refuses a --secondmate launch on any of them.
 # kiro-cli is NOT in that set: it carries a first-class `stop` agent hook and a verified
 # primary supervision protocol (docs/supervision-protocols/kiro-cli.md), so it
@@ -135,7 +136,7 @@ fm_control_harness_supports_kind() {  # <harness> <kind>
   fm_control_harness_supported "$harness" || return 1
   case "$harness" in
     hermes) case "$kind" in ship|scout) ;; *) return 1 ;; esac ;;
-    muse|gemini|rovo|devin|commandcode|polytoken|cortex|kirocrew) [ "$kind" != secondmate ] || return 1 ;;
+    muse|gemini|rovo|devin|commandcode|polytoken|cortex|kirocrew|abacusai) [ "$kind" != secondmate ] || return 1 ;;
   esac
   return 0
 }
@@ -152,7 +153,7 @@ fm_control_harness_supports_kind() {  # <harness> <kind>
 fm_control_interrupt_transport() {  # <harness>
   case "${1-}" in
     polytoken) printf 'rest' ;;
-    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|devin|commandcode|kiro-cli|kirocrew|hermes) printf 'key' ;;
+    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|devin|commandcode|kiro-cli|kirocrew|hermes|abacusai) printf 'key' ;;
     *) return 1 ;;
   esac
 }
@@ -173,9 +174,14 @@ fm_control_interrupt_transport() {  # <harness>
 # cortex cancels on a single Escape, printing the Interrupted row
 # with an idle composer and firing its Stop hook; an Escape pressed on an idle
 # composer does nothing (verified live, cortex 1.1.104).
+# abacusai cancels on a single Escape (Ctrl+C acts the same), printing
+# `Interrupted by user` with an idle composer and firing NO hook at all; one
+# Escape on an idle, empty composer does nothing visible, while a second
+# opens the `Rewind to an earlier point` picker (verified live, abacusai
+# 2.10.23), so it gets one press and fm-control reads the screen afterwards.
 fm_control_interrupt_key() {  # <harness>
   case "${1-}" in
-    claude|codex|opencode|pi|pi-signed|omp|kimi|cursor|gemini|muse|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes) printf 'Escape' ;;
+    claude|codex|opencode|pi|pi-signed|omp|kimi|cursor|gemini|muse|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes|abacusai) printf 'Escape' ;;
     grok) printf 'C-c' ;;
     *) return 1 ;;
   esac
@@ -188,7 +194,7 @@ fm_control_interrupt_key() {  # <harness>
 fm_control_interrupt_repeat() {  # <harness>
   case "${1-}" in
     opencode|devin|hermes) printf '2' ;;
-    claude|codex|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|commandcode|cortex|kiro-cli|kirocrew) printf '1' ;;
+    claude|codex|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|commandcode|cortex|kiro-cli|kirocrew|abacusai) printf '1' ;;
     *) return 1 ;;
   esac
 }
@@ -207,7 +213,7 @@ fm_control_interrupt_repeat() {  # <harness>
 fm_control_interrupt_arm_signal() {  # <harness>
   case "${1-}" in
     devin) printf '%s' 'esc again to interrupt' ;;
-    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|commandcode|cortex|kiro-cli|kirocrew|hermes) ;;
+    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|commandcode|cortex|kiro-cli|kirocrew|hermes|abacusai) ;;
     *) return 1 ;;
   esac
 }
@@ -221,7 +227,7 @@ fm_control_interrupt_arm_signal() {  # <harness>
 # did not at 0.6 s, Command Code 1.74.1).
 fm_control_interrupt_press_gap() {  # <harness>
   case "${1-}" in
-    devin|commandcode) printf '0.5' ;;
+    devin|commandcode|abacusai) printf '0.5' ;;
     claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|muse|rovo|agy|cortex|kiro-cli|kirocrew|hermes) printf '0.2' ;;
     *) return 1 ;;
   esac
@@ -241,6 +247,12 @@ fm_control_interrupt_hazard_signal() {  # <harness>
   case "${1-}" in
     devin) printf '%s' 'Revert to step:|↵ revert' ;;
     commandcode) printf '%s' 'Select a checkpoint to restore your session|Press Enter to select · Esc to cancel' ;;
+    # abacusai opens its Rewind picker on a second Escape on an idle, empty
+    # composer, where Enter can restore code; it is recognized by its `Rewind
+    # to an earlier point` title or its `Enter choose · Esc cancel` footer, and
+    # one Escape closes it (verified live, abacusai 2.10.23). A single press
+    # can only pair with a stray earlier Escape, which this check covers.
+    abacusai) printf '%s' 'Rewind to an earlier point|Enter choose · Esc cancel' ;;
     # polytoken's interrupt rides the REST API, never keys, so no key can open
     # a hazard surface on its path; the /quit exit opens only the slash palette,
     # where Enter accepts the preselected /quit row (verified live).
@@ -266,7 +278,7 @@ fm_control_interrupt_hazard_signal() {  # <harness>
 fm_control_interrupt_clear_key() {  # <harness>
   case "${1-}" in
     muse) printf 'C-u' ;;
-    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes) ;;
+    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes|abacusai) ;;
     *) return 1 ;;
   esac
 }
@@ -285,7 +297,10 @@ fm_control_interrupt_ack_source() {  # <harness>
     # signal is the rendered busy footer (a delivery guard, not a recorded
     # state source), and kiro-cli arms no semantic busy writer to confirm
     # against, so its cancellation makes no claim either.
-    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes) printf 'none' ;;
+    # abacusai fires no hook on an interrupt either; fm-control settles its
+    # busy record from the version-pinned screen read in bin/fm-abacusai-lib.sh
+    # rather than from a cancellation acknowledgement.
+    claude|codex|opencode|pi|pi-signed|omp|grok|kimi|cursor|gemini|rovo|agy|devin|commandcode|cortex|kiro-cli|kirocrew|hermes|abacusai) printf 'none' ;;
     *) return 1 ;;
   esac
 }
@@ -305,7 +320,7 @@ fm_control_exit_command() {  # <harness> [opencode-major]
         *) printf 'C-c' ;;
       esac
       ;;
-    claude|grok|kimi|cursor|muse|rovo) printf '/exit' ;;
+    claude|grok|kimi|cursor|muse|rovo|abacusai) printf '/exit' ;;
     codex|pi|pi-signed|omp|gemini|agy|devin|commandcode|polytoken|cortex|kiro-cli|kirocrew|hermes) printf '/quit' ;;
     *) return 1 ;;
   esac
@@ -346,6 +361,44 @@ fm_control_relaunch_resume_flag() {  # <harness> <registered-agent>
       ;;
   esac
   return 0
+}
+
+# Claude session continuity for a Rex relaunch. A Rex Server stop kills the
+# worker but restores its block, so the replacement can `claude --resume` the
+# conversation if the task record holds the session id Claude itself wrote to
+# <claude-root>/sessions/<pid>.json while the worker was alive.
+fm_control_claude_session_id_valid() {  # <id>
+  [[ ${1-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+}
+
+# The sessionId of the first <pid> whose Claude session file names <worktree>
+# as its cwd; fails when none does.
+fm_control_claude_session_id() {  # <claude-root> <worktree> <pid>...
+  local root=${1-} wt=${2-} pid file id
+  shift 2 || return 1
+  for pid in "$@"; do
+    file="$root/sessions/$pid.json"
+    [ -f "$file" ] || continue
+    id=$(jq -r --arg wt "$wt" 'select(.cwd == $wt) | .sessionId // empty' "$file" 2>/dev/null) || continue
+    fm_control_claude_session_id_valid "$id" || continue
+    printf '%s' "$id"
+    return 0
+  done
+  return 1
+}
+
+# The recorded session id of a claude task (<harness> and <id> as the task
+# record holds them), printed only when Claude still holds that session's
+# transcript under <claude-root>; fails otherwise so the caller keeps the
+# fresh-session relaunch.
+fm_control_claude_resumable_session() {  # <claude-root> <recorded-harness> <recorded-id>
+  local root=${1-} id=${3-} dir
+  [ "${2-}" = claude ] || return 1
+  fm_control_claude_session_id_valid "$id" || return 1
+  for dir in "$root"/projects/*/; do
+    [ -e "$dir$id.jsonl" ] && { printf '%s' "$id"; return 0; }
+  done
+  return 1
 }
 
 # fm_control_backend_capable: fm_backend_capable (bin/fm-backend.sh), which
@@ -625,6 +678,9 @@ fm_control_harness_wiring_paths() {  # <harness> <worktree> <state-dir> <id> [ki
       printf '%s\n' "$state/$id.cortex-plugin/hooks/hooks.json"
       printf '%s\n' "$state/$id.cortex-plugin/.cortex-plugin/plugin.json"
       ;;
+    # abacusai reads its lifecycle hooks from the one firstmate-owned settings
+    # file the launch passes with --settings (bin/fm-abacusai-lib.sh).
+    abacusai) printf '%s\n' "$state/$id.abacusai-settings.json" ;;
     # commandcode leaves none: its tracked mod (bin/fm-commandcode-mod.ts) takes
     # the generation from its own launch command, so the retired process
     # takes its wiring with it.
