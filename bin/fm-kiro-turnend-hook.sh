@@ -63,9 +63,13 @@
 # bin/fm-kiro-lib.sh). Its launch sets KIRO_DUMP_REQUESTS, so Kiro records each
 # model request, including the exact tool list it sent the model, under
 # KIRO_HOME/requests/<session_id>/. The session's first tool call compares that
-# list with the required one. A session missing a tool, or one whose request
-# record cannot be read, gets this and every later tool call denied with a
-# message naming what is missing, and one `blocked:` status line for firstmate;
+# list with the required one. Kiro rewrites a request record in place,
+# truncating it and then writing it whole, even while that first tool call
+# runs (seen on kiro-cli 3.10.0), so a record that reads empty or cut short is
+# read again for about two seconds. A session missing a tool, or one whose
+# request record still cannot be read, gets this and every later tool call
+# denied with a message naming what is missing, and one `blocked:` status line
+# for firstmate;
 # a session that passes is recorded in .fm-kiro-tools-ok as `<session_id>
 # <offered tools, comma-separated>`. Every worker event
 # deletes the request records it no longer needs, because each one holds the
@@ -495,7 +499,7 @@ kiro_worker_report_once() {  # <record> <why>
 # The worker tool check described in the header. A sub-agent session takes its
 # worker's verdict (Sub-agent sessions, in the header).
 kiro_worker_tool_check() {
-  local record offered missing tool
+  local record offered missing tool readable tries=0
   [ "$KIRO_TASK_BOUND" = 1 ] && [ -n "$KIRO_REQUIRED_TOOLS" ] && [ -f "$KIRO_REQUIRED_TOOLS" ] || return 0
   if [ "$KIRO_SUBAGENT" = 1 ] || kiro_session_passed; then
     kiro_prune_request_records
@@ -504,10 +508,17 @@ kiro_worker_tool_check() {
   [ -n "${KIRO_DUMP_REQUESTS:-}" ] || { kiro_worker_tools_refuse "this session was not started by Firstmate's launch, which records the tools Kiro offers, so they cannot be checked; a plain kiro-cli resume opens a new session without the worker's conversation or its tools"; return 0; }
   [ -n "$HOOK_SESSION_ID" ] || { kiro_worker_tools_refuse "the hook payload named no session, so the tools Kiro offered could not be checked"; return 0; }
   command -v jq >/dev/null 2>&1 || { kiro_worker_tools_refuse "jq is not installed, so the tools Kiro offered could not be checked"; return 0; }
-  record=$(find "$KIRO_REQUEST_RECORDS/$HOOK_SESSION_ID" -maxdepth 1 -name '*.json' -type f 2>/dev/null | LC_ALL=C sort | tail -1)
+  while record=$(find "$KIRO_REQUEST_RECORDS/$HOOK_SESSION_ID" -maxdepth 1 -name '*.json' -type f 2>/dev/null | LC_ALL=C sort | tail -1) && [ -n "$record" ]; do
+    readable=1
+    offered=$(jq -r '.request.conversationState.currentMessage.userInputMessage.userInputMessageContext.tools[]? | (.toolSpecification.name // empty)' "$record" 2>/dev/null) \
+      || readable=0
+    [ "$readable" = 0 ] || [ -z "$offered" ] || break
+    tries=$((tries + 1))
+    [ "$tries" -lt 20 ] || break
+    sleep 0.1
+  done
   [ -n "$record" ] || { kiro_worker_tools_refuse "Kiro wrote no request record under $KIRO_REQUEST_RECORDS/$HOOK_SESSION_ID, so the tools it offered could not be checked"; return 0; }
-  offered=$(jq -r '.request.conversationState.currentMessage.userInputMessage.userInputMessageContext.tools[]? | (.toolSpecification.name // empty)' "$record" 2>/dev/null) \
-    || { kiro_worker_tools_refuse "the request record $record could not be read as a Kiro request"; return 0; }
+  [ "$readable" = 1 ] || { kiro_worker_tools_refuse "the request record $record could not be read as a Kiro request"; return 0; }
   [ -n "$offered" ] || { kiro_worker_tools_refuse "the request record $record lists no tools"; return 0; }
   missing=
   while IFS= read -r tool; do
