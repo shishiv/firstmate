@@ -22,7 +22,8 @@
 #   D. no core: the same live window beside an HC_SESSION with no running
 #      core resolves the default backend silently and starts no core.
 #   E. keep: a core restart restores an opted-in task's terminal and worktree
-#      lease; the default terminal finishes and teardown removes the kept one.
+#      lease; this fork keeps the default terminal too, which comes back as a
+#      shell, and teardown removes both.
 #
 # Everything lands in a bin/fm-hc-lab.sh session (unique fm-hclab-*
 # HC_SESSION, scratch XDG roots, a pinned FM_HC_SOCKET, and a fleet-state
@@ -253,7 +254,7 @@ if bash -c '. "$1/bin/fm-backend.sh"; fm_backend_source hc && fm_backend_hc_vers
   spawn_one "$ID" "sh -c 'exec sleep 120'" || fail "default spawn failed"
   DEFAULT_TERM=$(sed -n 's/^hc_terminal=//p' "$STATE/$ID.meta")
   "$ROOT/bin/fm-hc-lab.sh" run "$HC_TEST_SES" get --json "$DEFAULT_TERM" \
-    | jq -e '.keep == false' >/dev/null || fail "default task unexpectedly kept its terminal"
+    | jq -e '.keep == true' >/dev/null || fail "this fork keeps every hc task terminal, but the default task did not"
 
   ID=keepoptin
   FM_HC_KEEP_TASKS=1 spawn_one "$ID" "sh -c 'exec sleep 120'" || fail "kept spawn failed"
@@ -277,7 +278,7 @@ if bash -c '. "$1/bin/fm-backend.sh"; fm_backend_source hc && fm_backend_hc_vers
     and .address == $before.address and (.pid | type == "number") and .pid != $before.pid
   ' <<<"$AFTER" >/dev/null || fail "restored terminal must have the same address, labels, and worktree, with a fresh shell"$'\n'"before: $BEFORE"$'\n'"after: $AFTER"
   "$ROOT/bin/fm-hc-lab.sh" run "$HC_TEST_SES" get --json "$DEFAULT_TERM" \
-    | jq -e '.state == "finished"' >/dev/null || fail "default terminal must finish on core restart"
+    | jq -e '.state == "live"' >/dev/null || fail "a default terminal must come back as a shell on core restart in this fork"
   teardown_one "$ID"
   if "$ROOT/bin/fm-hc-lab.sh" run "$HC_TEST_SES" get --json "$WORKER_TERM" >"$TMP_ROOT/kept-get.out" 2>&1; then
     fail "teardown left a kept terminal behind"
@@ -285,7 +286,7 @@ if bash -c '. "$1/bin/fm-backend.sh"; fm_backend_source hc && fm_backend_hc_vers
   jq -e '.error.kind == "not_found"' "$TMP_ROOT/kept-get.out" >/dev/null \
     || fail "teardown must prove the kept terminal is absent"
   teardown_one keepdefault
-  pass "keep: the lab core restores only the opted-in terminal in its leased worktree, and teardown removes it"
+  pass "keep: the lab core restores the opted-in terminal in its leased worktree and the default one as a shell, and teardown removes both"
 else
   echo "skip: hc keep restart requires hc 0.1.15 or later"
 fi
