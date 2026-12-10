@@ -588,8 +588,9 @@ test_kiro_worker_tool_check_stops_a_session_without_its_tools() {
 # the tool check finds none under requests/<its session>. The fixtures are one
 # live 3.10.0 run with the oracle and a shell sub-agent, trimmed to the fields
 # the hook reads, and the events below follow that run's order: the worker's
-# turn ends while its sub-agent works, and the job's end reaches the worker as a
-# new prompt in its own session.
+# invoke_sub_agent call gets no PostToolUse, the worker's turn ends while its
+# sub-agent works, and the job's end reaches the worker as a new prompt in its
+# own session.
 test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone() {
   local id rec subagent_state kh hook gen rc out fx worker oracle bucket msg busy
   id="kiro-subagent-z9-$$"
@@ -625,11 +626,25 @@ test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone(
   drive_kiro_json dump < "$fx/hooks/worker-user-prompt-submit.json" >/dev/null
   out=$(drive_kiro_json dump < "$fx/hooks/worker-pre-tool-invoke-sub-agent.json"); rc=$?
   [ "$rc" -eq 0 ] || fail "the worker's own first tool call must pass its tool check, got exit $rc: $out"
-  drive_kiro_json dump < "$fx/hooks/worker-stop-subagent-running.json" >/dev/null
-  assert_present "$subagent_state/$id.turn-ended" "the worker's own turn end must still reach firstmate while its sub-agent works"
+
+  # invoke_sub_agent returns at once and gets no PostToolUse, so the worker's
+  # own next tool call in the same turn still takes new steering.
+  msg=$(. "$ROOT/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$subagent_state" "$id" "steer while the sub-agent works")
+  out=$(drive_kiro_json dump < "$fx/hooks/worker-pre-tool-shell.json"); rc=$?
+  [ "$rc" -eq 2 ] || fail "the worker's own tool call while its sub-agent works must deliver the waiting steer, got exit $rc: $out"
+  assert_contains "$out" "steer while the sub-agent works" "the worker must not wait for a PostToolUse that never comes to get its steer"
+
+  # The worker's turn ends while its sub-agent works; Kiro will start the next
+  # turn itself, so firstmate must keep seeing a busy worker.
   rm -f "$subagent_state/$id.turn-ended" "$subagent_state/$id.progress"
   busy=$(cat "$subagent_state/$id.busy-state")
-  case "$busy" in *' state=idle '*) ;; *) fail "the worker's own Stop must still close its turn, got: $busy" ;; esac
+  drive_kiro_json dump < "$fx/hooks/worker-stop-subagent-running.json" >/dev/null
+  assert_absent "$subagent_state/$id.turn-ended" "a Stop with a sub-agent still running must not tell firstmate the turn ended"
+  [ "$(cat "$subagent_state/$id.busy-state")" = "$busy" ] \
+    || fail "a Stop with a sub-agent still running must leave the worker busy, got: $(cat "$subagent_state/$id.busy-state")"
+  case "$busy" in *' state=busy '*) ;; *) fail "the worker must be busy while its sub-agent works, got: $busy" ;; esac
+  assert_present "$subagent_state/$id.progress" "a Stop with a sub-agent still running must count as the worker's progress"
+  rm -f "$subagent_state/$id.progress"
   msg=$(. "$ROOT/bin/fm-task-inbox-lib.sh"; fm_task_inbox_write "$subagent_state" "$id" "steer for the worker")
 
   # The sub-agent's tool loads: Kiro filed its request records under its
@@ -668,6 +683,18 @@ test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone(
   assert_contains "$out" "steer for the worker" "the worker must receive the steer the sub-agent never saw"
   [ ! -s "$subagent_state/$id.status" ] || fail "a sub-agent run must leave the worker's status untouched: $(cat "$subagent_state/$id.status")"
 
+  # A Stop with no sub-agent running, or only a job of another kind such as a
+  # shell that may never end, is the worker's ordinary turn end.
+  jq -c '.running_jobs = [{job_id: "job_1", kind: "shell"}]' "$fx/hooks/worker-stop-subagent-running.json" | drive_kiro_json dump >/dev/null
+  assert_present "$subagent_state/$id.turn-ended" "a Stop with only a non-sub-agent job running must reach firstmate as a turn end"
+  case "$(cat "$subagent_state/$id.busy-state")" in *' state=idle '*) ;; *) fail "a Stop with only a non-sub-agent job running must close the turn: $(cat "$subagent_state/$id.busy-state")" ;; esac
+  rm -f "$subagent_state/$id.turn-ended"
+  drive_kiro_json dump < "$fx/hooks/worker-user-prompt-job-notification.json" >/dev/null
+  jq -c 'del(.running_jobs)' "$fx/hooks/worker-stop-subagent-running.json" | drive_kiro_json dump >/dev/null
+  assert_present "$subagent_state/$id.turn-ended" "the worker's Stop after its sub-agent ended must reach firstmate as a turn end"
+  case "$(cat "$subagent_state/$id.busy-state")" in *' state=idle '*) ;; *) fail "the worker's Stop after its sub-agent ended must close the turn: $(cat "$subagent_state/$id.busy-state")" ;; esac
+  rm -f "$subagent_state/$id.turn-ended"
+
   # The worker's own safety stays: a session with no parent in Kiro's record and
   # no request record is still stopped and reported once.
   mkdir -p "$kh/sessions/$bucket/sess_fresh"
@@ -677,7 +704,7 @@ test_kiro_subagent_session_runs_its_tools_and_leaves_the_worker_lifecycle_alone(
   assert_contains "$out" "wrote no request record" "the worker's missing request record must still be named"
   assert_contains "$(cat "$subagent_state/$id.status")" "kiro worker session sess_fresh stopped: Kiro wrote no request record" \
     "the worker's missing request record must still be reported to firstmate"
-  pass "Kiro 3.10.0 sub-agent sessions run their tools and leave the worker's lifecycle alone, while the worker keeps its tool check"
+  pass "Kiro 3.10.0 sub-agent sessions run their tools and leave the worker's lifecycle alone, the worker stays busy and steerable while one runs, and keeps its tool check"
 }
 
 # A busy Kiro ship takes steering from its own PreToolUse hook: the first tool
