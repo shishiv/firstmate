@@ -243,6 +243,83 @@ test_registries_avoid_git_worktree_root() {
   pass "test registries and fixture roots stay out of a git worktree TMPDIR"
 }
 
+# First writable directory among the arguments whose filesystem is (want=tmpfs)
+# or is not (want=disk) tmpfs; prints nothing when there is none.
+fs_dir() {
+  local want=$1 dir type
+  shift
+  for dir in "$@"; do
+    [ -d "$dir" ] && [ -w "$dir" ] || continue
+    type=$(stat -f -c %T "$dir" 2>/dev/null) || continue
+    if { [ "$want" = tmpfs ] && [ "$type" = tmpfs ]; } || { [ "$want" = disk ] && [ "$type" != tmpfs ]; }; then
+      printf '%s\n' "$dir"
+      return
+    fi
+  done
+}
+
+# A live Kiro guard's lab holds the engine Kiro extracts (about 430 MB), which a
+# tmpfs TMPDIR charges to the memory of a capped scope; fm_test_disk_tmproot
+# keeps that lab on disk or refuses.
+test_disk_tmproot_keeps_big_fixtures_off_tmpfs() {
+  local tmpfs disk mem_dir disk_dir out err lab
+  tmpfs=$(fs_dir tmpfs /dev/shm "$FM_TEST_TMPDIR")
+  disk=$(fs_dir disk "$FM_TEST_TMPDIR" /var/tmp)
+  if [ -z "$tmpfs" ] || [ -z "$disk" ]; then
+    printf 'skip: fm_test_disk_tmproot needs a writable tmpfs and a writable disk directory (tmpfs=%s disk=%s)\n' \
+      "${tmpfs:-none}" "${disk:-none}"
+    return 0
+  fi
+  mem_dir=$(TMPDIR=$tmpfs fm_test_tmproot fm-test-disk-mem)
+  disk_dir=$(TMPDIR=$disk fm_test_tmproot fm-test-disk-disk)
+  assert_equals tmpfs "$(stat -f -c %T "$mem_dir")" "the tmpfs fixture directory is not on tmpfs"
+  assert_not_equals tmpfs "$(stat -f -c %T "$disk_dir")" "the disk fixture directory is on tmpfs"
+
+  out=$(TMPDIR=$mem_dir FM_TEST_DISK_TMPDIR=$disk_dir bash -c '
+    . "$1"
+    d=$(fm_test_disk_tmproot fm-test-disk-lab) || exit 1
+    printf "%s\n" "$d"
+    if [ -d "$d" ]; then printf "mid:present\n"; fi
+  ' _ "$LIB")
+  lab=$(printf '%s\n' "$out" | sed -n '1p')
+  assert_contains "$out" "mid:present" "fm_test_disk_tmproot created no root from a tmpfs TMPDIR"
+  assert_equals "$disk_dir" "$(dirname "$lab")" "a tmpfs TMPDIR did not move the root to FM_TEST_DISK_TMPDIR"
+  assert_absent "$lab" "the root fm_test_disk_tmproot moved to disk survived its owner's exit"
+
+  out=$(TMPDIR=$disk_dir FM_TEST_DISK_TMPDIR=$mem_dir bash -c '
+    . "$1"
+    fm_test_disk_tmproot fm-test-disk-lab
+  ' _ "$LIB")
+  assert_equals "$disk_dir" "$(dirname "$out")" "fm_test_disk_tmproot passed over a TMPDIR that is already on disk"
+
+  if err=$(TMPDIR=$mem_dir FM_TEST_DISK_TMPDIR=$mem_dir bash -c '
+    . "$1"
+    fm_test_disk_tmproot fm-test-disk-lab
+  ' _ "$LIB" 2>&1); then
+    fail "fm_test_disk_tmproot created a root when every candidate was tmpfs: $err"
+  fi
+  assert_contains "$err" "set TMPDIR to a directory on disk" "the tmpfs refusal does not say how to fix it"
+  for lab in "$mem_dir"/fm-test-disk-lab.*; do
+    [ ! -e "$lab" ] || fail "the tmpfs refusal still created a root: $lab"
+  done
+  pass "fm_test_disk_tmproot moves a tmpfs TMPDIR's root to disk and refuses when no disk directory exists"
+}
+
+# Roots fm_test_disk_tmproot leaves under FM_TEST_DISK_TMPDIR outlive a reboot,
+# so a hard-killed run's leftovers there are swept like those under TMPDIR.
+test_orphan_sweep_covers_disk_tmpdir() {
+  local disk_dir stale_dir
+  disk_dir=$(fm_test_tmproot fm-test-disk-orphans)
+  stale_dir=$(mktemp -d "$disk_dir/fm-test-cleanup-disk-stale.XXXXXX")
+  printf '%s\n%s\n' "$$" reused-process-identity > "$stale_dir/.fm-test-fixture"
+  touch -t 202001010000 "$stale_dir/.fm-test-fixture"
+
+  FM_TEST_DISK_TMPDIR=$disk_dir bash -c '. "$1"' _ "$LIB"
+
+  assert_absent "$stale_dir" "a stale fixture root under FM_TEST_DISK_TMPDIR was not reaped"
+  pass "the orphan sweep reaps stale roots under FM_TEST_DISK_TMPDIR"
+}
+
 test_fixture_root_gone_after_normal_exit
 test_fixture_root_gone_after_sigterm
 test_cleanup_registry_resists_precreation
@@ -251,3 +328,5 @@ test_orphan_sweep_respects_fixture_ownership
 test_orphan_sweep_reaps_read_only_package_tree
 test_registries_avoid_git_worktree_root
 test_cleanup_reaps_orphaned_poller_naming_its_root
+test_disk_tmproot_keeps_big_fixtures_off_tmpfs
+test_orphan_sweep_covers_disk_tmpdir
