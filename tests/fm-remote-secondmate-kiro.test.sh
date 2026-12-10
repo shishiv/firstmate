@@ -159,6 +159,10 @@ ctl_guarded() {
     FM_KIRO_READY_POLLS=6 FM_KIRO_POLL_INTERVAL=0 \
     "$ROOT/bin/fm-remote-secondmate-control.sh" "$@"
 }
+# The fake agent cannot be stopped, so it has already exited here: the pane
+# reports no agent and relaunch starts a fresh one in its place.
+jq '.typed = {} | .working = {}' "$TMP_ROOT/herdr.state" > "$TMP_ROOT/herdr.state.tmp" \
+  && mv "$TMP_ROOT/herdr.state.tmp" "$TMP_ROOT/herdr.state"
 ctl_guarded relaunch "$ID" kiro-cli - - > "$TMP_ROOT/relaunch-ok.out" 2>&1
 expect_code 0 "$?" "a host-local kiro-cli relaunch failed"$'\n'"$(cat "$TMP_ROOT/relaunch-ok.out")"
 assert_grep 'harness=kiro-cli' "$TMP_ROOT/relaunch-ok.out" "the relaunch did not print the confirmed route"
@@ -185,8 +189,9 @@ grep -Eq '^blocked \[at=[0-9]+\]: kiro worker session sess_remote stopped: ' "$H
   || fail "the stopped mate session was not reported on the parent channel"$'\n'"$(cat "$HOME_DIR/state/parent-replies.status" 2>&1)"
 assert_grep "relaunch it with bin/fm-remote-secondmate-relaunch.sh $ID kiro-cli " "$HOME_DIR/state/parent-replies.status" \
   "the report did not name the parent's remote relaunch tool"
-assert_no_grep 'kiro worker session' "$HOME_DIR/state/parent-route/$ID.status" \
-  "the report went to the parent-route state, which nobody reads"
+[ ! -e "$HOME_DIR/state/parent-route/$ID.status" ] \
+  || assert_no_grep 'kiro worker session' "$HOME_DIR/state/parent-route/$ID.status" \
+    "the report went to the parent-route state, which nobody reads"
 rm -f "$HOME_DIR/.fm-secondmate-parent" "$HOME_DIR/state/parent-replies.status"
 pass "G a stopped remote Kiro mate session is reported on the parent channel"
 
