@@ -3119,13 +3119,13 @@ test_no_run_hc_shell_in_place_of_the_worker_reads_gone() {
     "backend=hc" "harness=kiro-cli"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
-  out=$(run_crew_state "$d" feat-hc)
+  out=$(FM_HC_BIN="$d/fakebin/hc" run_crew_state "$d" feat-hc)
   assert_contains "$out" "state: unknown" "a shell in place of the worker must not read working"
   assert_contains "$out" "backend target gone" "a shell in place of the worker reads as a gone agent"
   assert_contains "$out" "agent gone, pane shell remains" "the reading names the surviving shell"
 
   make_fake_hc "$d" kiro-cli
-  out=$(run_crew_state "$d" feat-hc)
+  out=$(FM_HC_BIN="$d/fakebin/hc" run_crew_state "$d" feat-hc)
   assert_not_contains "$out" "backend target gone" "a live kiro-cli foreground is not a gone agent"
   pass "an hc terminal whose program became a shell reads gone, a live worker does not"
 }

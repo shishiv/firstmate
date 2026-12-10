@@ -159,12 +159,12 @@ SH
     "worktree=$home/projects/wt-dead" "project=alpha" "harness=kiro-cli" "kind=ship" "mode=ship"
   fm_write_meta "$home/state/hc-live.meta" "backend=hc" "window=default:t8" \
     "worktree=$home/projects/wt-live" "project=alpha" "harness=kiro-cli" "kind=ship" "mode=ship"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$SNAPSHOT" --json)
+  out=$(PATH="$fakebin:$PATH" FM_HC_BIN="$fakebin/hc" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     (.tasks[] | select(.id == "hc-dead") | .endpoint.exists == true and .endpoint.agent_alive == "dead" and .endpoint.status == "dead")
     and (.tasks[] | select(.id == "hc-live") | .endpoint.agent_alive == "alive")
   ' >/dev/null || fail "an hc worker whose program became a shell must read dead, a live one alive: $out"
-  view=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$VIEW")
+  view=$(PATH="$fakebin:$PATH" FM_HC_BIN="$fakebin/hc" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" "$VIEW")
   assert_contains "$view" "| hc | present / dead |" "the fleet view must show the shell-only hc worker as dead"
   assert_contains "$view" "| hc | present / alive |" "the fleet view must show a live hc worker as alive"
   pass "fleet snapshot and view read an hc worker whose program became a shell as dead"
