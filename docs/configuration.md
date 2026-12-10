@@ -1912,13 +1912,17 @@ A new entry later added to `~/.local/share` needs its link added to each root.
 
 ### Kiro engine reuse (config/kiro-engine-reflink)
 
-Kiro extracts its engine into the `KIRO_DATA_DIR` it is given, about 430 MB of `bun`, `node`, `tui.js`, and the `kas` payload, and each ship and scout is given its own under `state/<id>.kiro-home/data`, so every task and relaunch re-extracts it.
-When `config/kiro-engine-reflink` exists, `bin/fm-spawn.sh` first clones that engine from the ordinary login's `~/.local/share/kiro-cli` into the task's data directory with copy-on-write, `.sha256` files included, so the blocks are shared instead of repeated.
+Kiro extracts its engine, about 460 MB of `bun`, `node`, `tui.js`, and the `kas` payload, into the `KIRO_DATA_DIR` it is given, and each ship and scout is given its own under `state/<id>.kiro-home/data`, so every task and relaunch re-extracts it.
+When `config/kiro-engine-reflink` exists, `bin/fm-spawn.sh` first clones that engine from the ordinary login's `~/.local/share/kiro-cli` into the task's data directory with copy-on-write, so the blocks are shared instead of repeated.
+`kiro-cli` 3.10.0 and later keep the engine in `runtime/<version>-<hash>/`, finished by a `.complete` marker; the seed clones that directory whole and leaves out the `.lock` file beside it.
+When several complete runtimes are present, the seed takes the one matching the version the task's `kiro-cli --version` prints, or the newest one.
+A source with no complete runtime falls back to the layout of earlier releases, the engine files with their `.sha256` files directly under `kiro-cli/`.
 `FM_KIRO_ENGINE_SOURCE` names another source directory.
 A source that is absent, or a filesystem that cannot clone (anything but btrfs, XFS with reflink, and APFS), seeds nothing and prints one warning; Kiro then extracts as it always did.
-An engine file or directory already in the task's data directory, whether from an earlier spawn or one Kiro extracted itself before a relaunch, is left alone: the seed neither clones over it nor removes it, and a clone that fails removes only what that call created.
+An engine already in the task's data directory, whether from an earlier spawn or one Kiro extracted itself before a relaunch, is left alone: the seed neither clones over it nor removes it, and a clone that fails removes only what that call created.
 Cloning does not change what `du` reports, since it counts shared blocks once per file; read the saving with `btrfs filesystem du -s --human-readable state/<id>.kiro-home/data`, whose `Exclusive` column is the new disk use.
-Whether Kiro skips its own extraction when the hashes already match is Kiro's decision and is not assumed: compare the `Exclusive` figure of one task spawned with the file against one spawned without it, and delete the file if they match, since Kiro then writes over the clones.
+`kiro-cli` 3.10.0 reuses a seeded runtime: on btrfs the clone took under a tenth of a second, and a `kiro-cli chat --v3` launched on it left the clone's files untouched at 0 bytes exclusive, while a launch on an empty data directory extracted 457 MiB of its own.
+Whether a later release keeps reusing it is Kiro's decision: compare the `Exclusive` figure of one task spawned with the file against one spawned without it, and delete the file if they match, since Kiro then writes over the clones.
 
 ### Kiro account pool (config/kiro-account-pool)
 
