@@ -4483,6 +4483,22 @@ test_kiro_error_stop_other_than_network_is_not_resumed() {
   pass "watch kiro: an error stop that is not a network error is read but not resumed"
 }
 
+test_kiro_network_error_resumes_a_secondmate_fire_and_forget() {
+  local dir
+  dir=$(make_kiro_turn_limit_case kiro-network-error-secondmate secondmate)
+  rm -f "$dir/state/k1.turn-ended"
+  kiro_tl_append_error_turn "$dir" net-sm ClientNetworkError TRANSIENT
+  kiro_tl_quiet_record "$dir"
+  kiro_tl_rows_leg "$dir" first 1
+  case "$(cat "$dir/send.log" 2>/dev/null)" in
+    "FM_HOME=$dir |k1 |--fire-and-forget |"*"network error"*"needs no reply"*) ;;
+    *) fail "a secondmate's network error stop must be resumed by one fire-and-forget steer: $(cat "$dir/send.log" 2>/dev/null)" ;;
+  esac
+  awk -F '\t' '$3 == "net-sm" && $4 == "resumed"' "$dir/state/.kiro-turn-limit-k1" | grep -q . \
+    || fail "the secondmate's resume must be recorded: $(cat "$dir/state/.kiro-turn-limit-k1")"
+  pass "watch kiro: a secondmate's network error stop is resumed fire-and-forget"
+}
+
 test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn() {
   local dir ledger
   dir=$(make_kiro_turn_limit_case kiro-turn-limit-secondmate secondmate)
@@ -4613,3 +4629,4 @@ test_kiro_turn_limit_reports_a_failed_resume
 test_kiro_turn_limit_resumes_a_secondmate_until_it_repeats_without_a_finished_turn
 test_kiro_network_error_stop_is_resumed_until_it_repeats_without_progress
 test_kiro_error_stop_other_than_network_is_not_resumed
+test_kiro_network_error_resumes_a_secondmate_fire_and_forget
