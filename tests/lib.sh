@@ -1126,6 +1126,24 @@ assert_present() {
   [ -e "$1" ] || fail "$2"
 }
 
+# fm_test_remote_doctor_system_dir: one fm_test_base_path_sans directory for
+# the system directories (/usr/bin, /bin, /usr/sbin, /sbin) minus every tool
+# bin/fm-remote-doctor.sh resolves on PATH to decide what is MISSING: its
+# backend CLIs, tasks-axi, treehouse, and every remote harness executable
+# bin/fm-remote-harness-lib.sh lists. A doctor fixture stubs back only the
+# tools its case wants, so a host package (/usr/bin/herdr from a distro,
+# /usr/bin/tasks-axi from a global npm install) cannot satisfy a case that
+# simulates the tool as absent.
+fm_test_remote_doctor_system_dir() {
+  local tool
+  local -a tools=(herdr rex tasks-axi treehouse)
+  while IFS= read -r tool; do
+    tools+=("$tool")
+  done < <(. "$ROOT/bin/fm-remote-harness-lib.sh" && fm_remote_secondmate_harness_executables)
+  [ "${#tools[@]}" -gt 4 ] || return 1
+  fm_test_base_path_sans /usr/bin:/bin:/usr/sbin:/sbin "${tools[@]}"
+}
+
 # fm_test_base_path_sans <base_path> <tool...>: returns the path to a single
 # curated directory that resolves every tool <base_path> would have resolved,
 # except the named ones. Some hosts have real system binaries (node, orca,
