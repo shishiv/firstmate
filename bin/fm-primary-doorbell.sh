@@ -94,12 +94,12 @@
 # home (its parent's watcher resumes it, bin/fm-watch.sh) or the session is a
 # sub-agent's. `ensure` starts the owner for a queued check even when the home
 # needs no supervision, and the owner, which never starts a watcher cycle for
-# it, stays until the check resolves. Each poll while main sits idle and no
-# ring went out that poll reads the newest turn boundary of the session's
-# record under state/.kiro-primary-home: a turn started after the stop means
-# someone already resumed it, and an end not yet recorded is waited for up to
-# 120s. A limit stop rings one constant turn-limit line through the same
-# composer check as the doorbell, retried on later polls while it is refused.
+# it, stays until the check resolves. Each poll in which no ring went out reads
+# the newest turn boundary of the session's record under
+# state/.kiro-primary-home: a turn started after the stop means someone already
+# resumed it, and an end not yet recorded is waited for up to 120s. A limit
+# stop rings one constant turn-limit line through the same composer check as
+# the doorbell while main sits idle, retried on later polls while refused.
 # When FM_KIRO_TURN_LIMIT_MAX_STOPS (default 3) limit stops come in a row with
 # no other turn end between them, that stop is not rung: the owner raises one
 # desktop notification instead. state/.primary-turn-limit records each handled
@@ -276,7 +276,6 @@ turn_limit_alarm() {
 turn_limit_poll() {
   local stop_at session record btype turn_id stop at streak
   turn_limit_pending || return 0
-  turn_idle_since >/dev/null || return 0
   IFS=$'\t' read -r stop_at session < "$TURN_LIMIT_PENDING" 2>/dev/null || stop_at=
   case "$stop_at:$session" in
     *[!0-9]*:*|:*|*:|*:*[!A-Za-z0-9._-]*) turn_limit_settle - -; return 0 ;;
@@ -317,6 +316,7 @@ EOF
     turn_limit_settle "$session" "$turn_id" escalated
     return 0
   fi
+  turn_idle_since >/dev/null || return 0
   fm_primary_endpoint_ring_kiro "$STATE" "$FM_ROOT" "$FM_HOME" turn-limit || return 0
   turn_limit_settle "$session" "$turn_id" resumed
 }
