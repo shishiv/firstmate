@@ -252,9 +252,9 @@
 #                          (FM_KIRO_AUTO_RELAUNCH_TIMEOUT, default 300); the
 #                          blocker stays open for firstmate. Secondmates and
 #                          remote records are never touched here
-#   check: worker <id> stopped at Kiro's turn limit <n> times in a row ...
-#   check: worker <id> stopped at Kiro's turn limit, but its automatic resume failed ...
-#                          a local kiro-cli ship or scout's own session record
+#   check: worker|secondmate <id> stopped at Kiro's turn limit <n> times in a row ...
+#   check: worker|secondmate <id> stopped at Kiro's turn limit, but its automatic resume failed ...
+#                          a local kiro-cli ship, scout, or secondmate's own session record
 #                          ended its last turn with stopReason max_turn_requests
 #                          (Kiro's turn limit, read by kiro_turn_limit_tick
 #                          after each turn end and again after the signal
@@ -266,11 +266,16 @@
 #                          row share one commit and last status line, that stop
 #                          is not resumed and wakes firstmate to recover a stuck
 #                          worker, as does a steer that failed or ran past 60s.
+#                          A secondmate's steer is fire-and-forget, and its
+#                          normal turn end is a `normal` row that breaks the
+#                          streak, because its home rarely commits.
 #                          state/.kiro-turn-limit-<id> records every limit stop
 #                          as `<epoch>\t<session>\t<turn>\t<outcome>\t<HEAD>:<last status line cksum>\t<turn-end marker signature>`
-#                          with outcome resumed, escalated, or failed, and its
-#                          mtime marks the last turn end read. Secondmates and
-#                          remote records are never touched here
+#                          with outcome resumed, escalated, failed, or normal
+#                          (fields 5 and 6 then `-`), and its mtime marks the
+#                          last turn end read. Remote records
+#                          are never touched here; the primary's own stops
+#                          belong to bin/fm-primary-doorbell.sh
 # For normal supervision, resume the session-start primary-harness protocol
 # after each printed reason. Direct duplicate invocations of this script still
 # no-op through the watcher singleton lock. A live holder whose beacon is stale
@@ -1510,19 +1515,20 @@ kiro_last_turn_boundary() {  # <messages.jsonl>
 
 # The Stop hook fires before Kiro records the turn's end, and its payload names
 # no stop reason, so the end is read from the worker's own session record; the
-# header's `check: worker <id> stopped at Kiro's turn limit ...` entries own the
-# outcomes.
+# header's `check: worker|secondmate <id> stopped at Kiro's turn limit ...`
+# entries own the outcomes.
 KIRO_TURN_LIMIT_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so Firstmate supervision resumed you. Check git status and git log against your task and continue from where you stopped."
+KIRO_TURN_LIMIT_SECONDMATE_NOTE="Your last turn stopped at Kiro's turn limit, which ends a turn after a fixed number of model requests even when the work is not done, so your parent firstmate resumed you. Reconcile the work under way in your home and continue from where you stopped; this needs no reply."
 kiro_turn_limit_tick() {
-  local meta id kind marker stop_at marker_sig ledger session record f btype turn_id stop at worktree head
-  local fingerprint streak outcome reason key verb out rc now first_reason='' failed=0
+  local meta id kind who note marker stop_at marker_sig ledger session record f btype turn_id stop at worktree head
+  local fingerprint streak outcome reason key verb out rc now did first_reason='' failed=0
   local -a keep
   command -v jq >/dev/null 2>&1 || return 0
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
     [ "$(fm_meta_get "$meta" harness 2>/dev/null || true)" = kiro-cli ] || continue
     kind=$(fm_meta_get "$meta" kind 2>/dev/null || true)
-    case "${kind:-ship}" in ship|scout) ;; *) continue ;; esac
+    case "${kind:-ship}" in ship|scout) who=worker ;; secondmate) who=secondmate ;; *) continue ;; esac
     [ -z "$(fm_meta_get "$meta" remote_host 2>/dev/null || true)" ] || continue
     id=${meta##*/}
     id=${id%.meta}
@@ -1560,7 +1566,16 @@ EOF
     case "$turn_id" in -|*[!A-Za-z0-9._-]*) turn_id= ;; esac
     if [ "$btype" != turn_end ] || [ "$stop" != max_turn_requests ] || [ "${at:-0}" -lt "$stop_at" ] \
       || [ -z "$turn_id" ] || awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
-      touch "$ledger" 2>/dev/null || { echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2; failed=1; }
+      # A secondmate's home rarely commits, so its normal turn end is a ledger
+      # row that breaks the streak; the row carries no marker signature, so
+      # the signal scan still classifies that turn end.
+      if [ "$who" = secondmate ] && [ "$btype" = turn_end ] && [ "${at:-0}" -ge "$stop_at" ] && [ -n "$turn_id" ] \
+        && ! awk -F '\t' -v t="$turn_id" '$3 == t { f = 1 } END { exit !f }' "$ledger" 2>/dev/null; then
+        printf '%s\t%s\t%s\tnormal\t-\t-\n' "$(date +%s)" "$session" "$turn_id" >> "$ledger" 2>/dev/null \
+          || { echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2; failed=1; }
+      else
+        touch "$ledger" 2>/dev/null || { echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2; failed=1; }
+      fi
       continue
     fi
     worktree=$(fm_meta_get "$meta" worktree 2>/dev/null || true)
@@ -1571,7 +1586,11 @@ EOF
     reason=''
     if [ "$streak" -ge "$KIRO_TURN_LIMIT_MAX_STOPS" ]; then
       outcome=escalated
-      reason="check: worker $id stopped at Kiro's turn limit $streak times in a row with no new commit or status line; not resumed again - recover it as a stuck worker"
+      if [ "$who" = secondmate ]; then
+        reason="check: secondmate $id stopped at Kiro's turn limit $streak times in a row with no finished turn, new commit, or status line; not resumed again - recover it as a stuck secondmate"
+      else
+        reason="check: worker $id stopped at Kiro's turn limit $streak times in a row with no new commit or status line; not resumed again - recover it as a stuck worker"
+      fi
     else
       keep=()
       while IFS=$'\t' read -r key verb _; do
@@ -1579,14 +1598,21 @@ EOF
       done <<EOF
 $(status_open_decisions "$STATE/$id.status" 2>/dev/null)
 EOF
+      # A marked secondmate steer would otherwise open a reply expectation.
+      note=$KIRO_TURN_LIMIT_NOTE
+      if [ "$who" = secondmate ]; then
+        note=$KIRO_TURN_LIMIT_SECONDMATE_NOTE
+        did=$(LC_ALL=C od -An -v -tx1 -N 8 /dev/urandom 2>/dev/null | tr -d ' \n') || did=
+        keep+=(--fire-and-forget "$did")
+      fi
       rc=0
       out=$(fm_run_timed "$KIRO_TURN_LIMIT_SEND_TIMEOUT" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-        "$FM_SEND_BIN" "$id" ${keep[@]+"${keep[@]}"} "$KIRO_TURN_LIMIT_NOTE" 2>&1 </dev/null) || rc=$?
+        "$FM_SEND_BIN" "$id" ${keep[@]+"${keep[@]}"} "$note" 2>&1 </dev/null) || rc=$?
       if [ "$rc" -eq 0 ]; then
         outcome=resumed
       else
         outcome=failed
-        reason="check: worker $id stopped at Kiro's turn limit, but its automatic resume failed (exit $rc): $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1); steer it to continue by hand"
+        reason="check: $who $id stopped at Kiro's turn limit, but its automatic resume failed (exit $rc): $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1); steer it to continue by hand"
       fi
     fi
     now=$(date +%s)
@@ -1594,7 +1620,7 @@ EOF
       echo "watcher: kiro turn-limit ledger $ledger is unwritable" >&2
       failed=1
     fi
-    triage_log "kiro worker $id turn $turn_id stopped at Kiro's turn limit (stop $streak in a row at $fingerprint): $outcome"
+    triage_log "kiro $who $id turn $turn_id stopped at Kiro's turn limit (stop $streak in a row at $fingerprint): $outcome"
     [ -n "$reason" ] || continue
     key="kiro-turn-limit-$id-$turn_id"
     if ! fm_wake_queued_keys check | grep -Fx "$key" >/dev/null 2>&1 \
